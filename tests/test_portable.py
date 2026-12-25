@@ -13,6 +13,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -110,6 +111,14 @@ class UpdateTests(TempCase):
 
 
 class PlatformTests(TempCase):
+    def test_an_engine_from_the_old_installer_is_used_until_the_new_one_is_there(self):
+        old = self.put("engine/ComfyUI/.venv/Scripts/python.exe", b"")
+        new = self.put("engine/windows-x64/python/python.exe", b"")
+        with mock.patch.object(plat, "IS_WINDOWS", True):
+            self.assertEqual(plat.engine_python(self.tmp), old)
+            self.put("engine/windows-x64/engine.json", b"{}")
+            self.assertEqual(plat.engine_python(self.tmp), new)
+
     def test_every_cache_stays_in_the_folder(self):
         env = plat.portable_env(self.tmp)
         for name in ("HF_HOME", "HF_HUB_CACHE", "TORCH_HOME", "XDG_CACHE_HOME", "PIP_CACHE_DIR", "TMPDIR", "TEMP", "TMP"):

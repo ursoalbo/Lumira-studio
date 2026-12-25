@@ -43,7 +43,7 @@ def launchers(folder: Path):
 
 
 def start(exe: Path, home: Path):
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "SystemRoot", "SystemDrive", "windir", "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")}
+    env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")}
     env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData/Roaming"), LOCALAPPDATA=str(home / "AppData/Local"),
                APPIMAGE_EXTRACT_AND_RUN="1", LUMIRA_COMFY_ARGS="--cpu")
     log = exe_root(exe) / "logs" / "lumira.log"

@@ -44,7 +44,8 @@ def engine_python(root: Path) -> Path:
     if IS_WINDOWS:
         new = base / platform_key() / "python" / "python.exe"
         old = base / "ComfyUI" / ".venv" / "Scripts" / "python.exe"
-        return old if old.exists() and not new.exists() else new
+        # The launcher always brings the new Python, but only engine.json says its packages are there too.
+        return old if old.exists() and not (base / platform_key() / "engine.json").exists() else new
     return base / platform_key() / "python" / "bin" / "python3.13"
 
 
@@ -357,8 +358,7 @@ class AppWindow:
             except OSError:
                 pass
             if self.proc and self.proc.returncode == 0:
-                if IS_WINDOWS:
-                    self.proc = None  # handed over to a browser process that was already running
+                self.proc = None  # handed over to another process; the page itself says when it closes
                 return
         self.close()
         open_with_system(url)
@@ -446,9 +446,9 @@ def mirror_folder(src: Path, dest: Path, progress=None, cancelled=None):
 
 def copy_launchers(root: Path, target: Path):
     """Copies the files you double-click, which usually sit next to the Lumira folder."""
-    found = {p for p in root.parent.glob("Lumira*") if p.suffix in (".exe", ".AppImage", ".run", ".app")}
     own = Path(os.environ.get("LUMIRA_LAUNCHER") or root)
-    if own.exists() and root not in own.parents and own != root:
+    found = {p for p in root.parent.glob("Lumira*") if p.suffix in (".exe", ".AppImage", ".run", ".app")}
+    if own.exists() and own != root and root not in own.parents:
         found.add(own)
     for src in found:
         dest = target.parent / src.name

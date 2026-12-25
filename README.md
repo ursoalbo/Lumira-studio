@@ -134,7 +134,7 @@ No. After the one-time download, everything runs **100% offline** on your own co
 Yes! Use **Mirror to USB** in Settings, or copy the `Lumira` folder and the file you open it with. It works from any path or drive letter.
 
 **How do I close it cleanly?**  
-Click **`⏻ Quit`** in the top-right bar — it stops ComfyUI, cleans up temporary reference files, and frees all GPU memory. Closing the window does the same. Then you can eject the stick.
+Click **`⏻ Quit`** in the top-right bar — it stops ComfyUI, cleans up temporary reference files, and frees all GPU memory. Closing the window does the same a few seconds later, once any running image, download or copy is done. Then you can eject the stick.
 
 **Can I verify my installation?**  
 Open **Settings → Diagnostics**. If something fails, the details are in `Lumira/logs/`.

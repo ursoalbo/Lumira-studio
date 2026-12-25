@@ -309,7 +309,7 @@ if __name__ == "__main__":
     import argparse
 
     ap = argparse.ArgumentParser(description="Install Lumira's engine into its own folder")
-    ap.add_argument("systems", nargs="*", choices=[*SYSTEMS, []], help="default: this system")
+    ap.add_argument("systems", nargs="*", help=f"any of {', '.join(SYSTEMS)}; default: this system")
     args = ap.parse_args()
     plat.use_own_certificates()
     for name in args.systems or [plat.platform_key()]:

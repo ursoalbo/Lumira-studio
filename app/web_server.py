@@ -333,6 +333,10 @@ class StudioState:
         """Installs engines in the background, reporting through the download bar."""
         if self.dl["active"]:
             return False, "A download is already running"
+        # ComfyUI is shared, so replacing it for another system would break an engine from the old Install.bat.
+        if not engine_setup.comfy_ready(ROOT_DIR) and plat.platform_key() not in systems:
+            systems = [plat.platform_key(), *systems]
+        self.stop_backend()  # Windows cannot replace files that are in use
         self.pause_dl.clear()
         self.dl.update({"active": True, "progress": 0, "text": "Preparing the engine...", "error": None})
 
@@ -349,6 +353,8 @@ class StudioState:
                             self.dl["progress"] = min(99, round(pct, 1))
 
                     engine_setup.install(ROOT_DIR, key, say, self.pause_dl.is_set)
+                global COMFY_PY
+                COMFY_PY = plat.engine_python(ROOT_DIR)
                 self.dl.update(progress=100, text="The engine is ready.")
                 done = True
             except engine_setup.Cancelled:
@@ -1706,9 +1712,9 @@ def bind_server(start_port: int = UI_PORT):
     for port in range(start_port, start_port + 20):
         try:
             return LocalServer(("127.0.0.1", port), Handler), port
-        except OSError:
-            continue
-    raise RuntimeError(f"Could not bind any port in range {start_port}..{start_port + 19}")
+        except OSError as exc:
+            error = exc
+    raise RuntimeError(f"No free port from {start_port} to {start_port + 19}: {error}")
 
 
 def open_window():
