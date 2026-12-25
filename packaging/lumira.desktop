@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Lumira Studio
+GenericName=AI Image Studio
+Comment=Make and edit AI images on your own computer
+Exec=AppRun
+Icon=lumira
+Terminal=false
+Categories=Graphics;
+Keywords=AI;image;generator;ComfyUI;Qwen;
+X-AppImage-Name=Lumira Studio
+X-AppImage-Version=@VERSION@
+X-AppImage-Arch=x86_64

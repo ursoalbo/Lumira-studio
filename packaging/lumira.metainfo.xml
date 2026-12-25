@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ursoalbo.lumira-studio</id>
+  <name>Lumira Studio</name>
+  <summary>Make and edit AI images on your own computer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.ursoalbo">
+    <name>Lumira Studio Contributors</name>
+  </developer>
+  <description>
+    <p>Lumira Studio is a private AI image studio that runs on your own graphics card. Your prompts and images stay on your computer.</p>
+    <ul>
+      <li>Make images from text, or from up to four reference images</li>
+      <li>Setup picks models that fit your computer and downloads them</li>
+      <li>Finds models that ComfyUI, LM Studio and other apps already downloaded</li>
+      <li>Runs from a USB stick, and shares it with Windows and macOS</li>
+    </ul>
+    <p>It needs an NVIDIA card (GTX 16 or newer) with driver 580 or newer. Lumira keeps its files in a folder named Lumira, next to the AppImage.</p>
+  </description>
+  <launchable type="desktop-id">io.github.ursoalbo.lumira-studio.desktop</launchable>
+  <icon type="stock">lumira</icon>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <url type="homepage">https://github.com/ursoalbo/Lumira-studio</url>
+  <url type="bugtracker">https://github.com/ursoalbo/Lumira-studio/issues</url>
+  <url type="help">https://github.com/ursoalbo/Lumira-studio/blob/main/docs/LINUX.md</url>
+  <url type="vcs-browser">https://github.com/ursoalbo/Lumira-studio</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The main window</caption>
+      <image>https://raw.githubusercontent.com/ursoalbo/Lumira-studio/main/docs/portable/linux.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Finding models that are already on the computer</caption>
+      <image>https://raw.githubusercontent.com/ursoalbo/Lumira-studio/main/docs/portable/scan.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="@VERSION@" date="@DATE@">
+      <url>https://github.com/ursoalbo/Lumira-studio/releases/tag/v@VERSION@</url>
+    </release>
+  </releases>
+</component>
