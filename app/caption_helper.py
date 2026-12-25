@@ -35,6 +35,12 @@ def load_joycaption(hub_dir: Path, model_id: str):
         cache_dir=str(hub_dir),
     )
     model.eval()
+    # hevlav's 4-bit export quantized SigLIP's unused pooling head's MultiheadAttention
+    # out_proj to uint8 (Byte), which breaks F.multi_head_attention_forward in transformers 5.x.
+    # LLaVA uses vision_feature_layer = -2 and never needs the pooling head output.
+    for mod in model.modules():
+        if hasattr(mod, "use_head"):
+            mod.use_head = False
     return processor, model
 
 
