@@ -141,6 +141,12 @@ Lumira Studio is built on top of amazing open-source work:
 
 ---
 
+## Contributors
+
+- **Somnius** — inspiration, local LLM/AI workflow benchmarks, and contributions
+
+---
+
 ## License
 
 Lumira Studio's own code is licensed under the **[MIT License](LICENSE)**.  
