@@ -67,10 +67,25 @@ While Lumira is open, the browser window keeps a temporary profile in your sessi
 
 ## Update, move and remove
 
-- **Update:** download the new file, replace the old one and open it. Your files stay.
+- **Update:** download the new file, replace the old one and open it. Your files stay. App managers can do it for you, see below.
 - **Move:** close Lumira, then copy the `Lumira` folder together with the file you open it with. Or use **Settings → Mirror to USB**.
 - **Unmount:** click **⏻ Quit**, wait a few seconds, then unmount the stick.
 - **Remove:** delete the file and the `Lumira` folder.
+
+## Use it with Gear Lever or another app manager
+
+From version 1.1.1 on, the AppImage tells app managers its name, version, description and icon, and where to look for updates. In [Gear Lever](https://github.com/mijorus/gearlever), the GitHub update settings are filled in already.
+
+Gear Lever moves the AppImage to its own folder, usually `~/AppImages`. Lumira keeps its files next to the AppImage, so:
+
+- The `Lumira` folder, with all models, ends up in `~/AppImages/Lumira`. Make sure that drive has enough space.
+- If you already have a `Lumira` folder, quit Lumira and move that folder there too, or Setup starts from the beginning.
+- Quit Lumira before you update it.
+- Removing the app in Gear Lever doesn't delete the `Lumira` folder.
+
+For a USB stick, don't use an app manager: keep the AppImage on the stick.
+
+If you added 1.1.0 to Gear Lever, download the newer version once yourself. 1.1.0 doesn't have the update settings yet.
 
 ## If something goes wrong
 

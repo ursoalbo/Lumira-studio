@@ -34,6 +34,8 @@ def call(url, body=None):
 def launchers(folder: Path):
     """The files to test, copied to the pretend USB stick."""
     for f in sorted((REPO / "dist").glob(f"Lumira-*-{KEY}*")):
+        if f.suffix == ".zsync":
+            continue
         if f.suffix == ".zip":
             subprocess.run(["ditto", "-x", "-k", f, folder], check=True)
             yield folder / "Lumira.app" / "Contents" / "MacOS" / "Lumira"

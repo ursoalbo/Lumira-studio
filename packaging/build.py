@@ -2,7 +2,7 @@
 """
 Builds the downloads for one system into dist/. Run it on that system.
 
-  Linux:   Lumira-<version>-linux-x64.AppImage and .run
+  Linux:   Lumira-<version>-linux-x64.AppImage (with its .zsync for updates) and .run
   Windows: Lumira-<version>-windows-x64.exe
   macOS:   Lumira-<version>-macos-arm64.zip (holds Lumira.app)
 
@@ -29,6 +29,8 @@ import platform_support as plat  # noqa: E402
 
 LAUNCHER, DIST, WORK = REPO / "launcher", REPO / "dist", REPO / "build"
 PAYLOAD = LAUNCHER / "payload"
+APP_ID = "io.github.ursoalbo.lumira-studio"
+UPDATE_INFO = "gh-releases-zsync|ursoalbo|Lumira-studio|latest|Lumira-*-linux-x64.AppImage.zsync"
 TARGETS = {"windows-x64": "x86_64-pc-windows-msvc", "linux-x64": "x86_64-unknown-linux-musl", "macos-arm64": "aarch64-apple-darwin"}
 APPIMAGETOOL = ("https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
                 "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
@@ -97,7 +99,7 @@ def write_icns(png: Path, icns: Path):
     icns.write_bytes(b"icns" + struct.pack(">I", len(entry) + 8) + entry)
 
 
-def package_linux(exe: Path, name: str):
+def package_linux(exe: Path, name: str, version: str):
     data = exe.read_bytes()
     head = (REPO / "packaging" / "lumira.run.sh").read_text()
     head = head.replace("@SIZE@", str(len(data))).replace("@SHA256@", hashlib.sha256(data).hexdigest())
@@ -105,16 +107,28 @@ def package_linux(exe: Path, name: str):
     run.write_bytes(head.encode() + data)
     run.chmod(0o755)
 
-    appdir = WORK / "Lumira.AppDir"
+    # App managers such as Gear Lever read the name, version, description and icon from these files,
+    # and look for updates with UPDATE_INFO. That needs the .zsync file in the release as well.
+    packaging, appdir = REPO / "packaging", WORK / "Lumira.AppDir"
     shutil.rmtree(appdir, ignore_errors=True)
-    appdir.mkdir(parents=True)
+    icons, metainfo = appdir / "usr/share/icons/hicolor/256x256/apps", appdir / "usr/share/metainfo"
+    icons.mkdir(parents=True)
+    metainfo.mkdir(parents=True)
     shutil.copy2(exe, appdir / "AppRun")
-    shutil.copy2(REPO / "packaging" / "lumira.png", appdir / "lumira.png")
-    (appdir / "lumira.desktop").write_text("[Desktop Entry]\nType=Application\nName=Lumira Studio\nExec=AppRun\nIcon=lumira\nCategories=Graphics;\n")
+    for folder in (appdir, icons):
+        shutil.copy2(packaging / "lumira.png", folder / "lumira.png")
+    date = subprocess.check_output(["git", "log", "-1", "--format=%cs"], cwd=REPO, text=True).strip()
+    for source, dest in (("lumira.desktop", appdir / f"{APP_ID}.desktop"), ("lumira.metainfo.xml", metainfo / f"{APP_ID}.metainfo.xml")):
+        dest.write_text((packaging / source).read_text(encoding="utf-8").replace("@VERSION@", version).replace("@DATE@", date), encoding="utf-8")
     tool = fetch(*APPIMAGETOOL)
     tool.chmod(0o755)
     env = {**os.environ, "ARCH": "x86_64", "APPIMAGE_EXTRACT_AND_RUN": "1"}
-    subprocess.run([tool, "--no-appstream", "--runtime-file", fetch(*RUNTIME), appdir, DIST / f"{name}.AppImage"], check=True, env=env)
+    image = DIST / f"{name}.AppImage"
+    # The .zsync file goes into the current folder.
+    subprocess.run([tool, "--no-appstream", "--updateinformation", UPDATE_INFO, "--runtime-file", fetch(*RUNTIME), appdir, image], check=True, env=env, cwd=DIST)
+    header = Path(f"{image}.zsync").read_bytes().split(b"\n\n", 1)[0].decode()
+    if f"SHA-1: {hashlib.sha1(image.read_bytes()).hexdigest()}" not in header or f"URL: {image.name}" not in header:
+        raise SystemExit("The .zsync file does not belong to this AppImage")
 
 
 def package_macos(exe: Path, name: str, version: str):
@@ -126,7 +140,7 @@ def package_macos(exe: Path, name: str, version: str):
     write_icns(REPO / "packaging" / "lumira.png", app / "Contents" / "Resources" / "lumira.icns")
     (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({
         "CFBundleName": "Lumira", "CFBundleDisplayName": "Lumira Studio", "CFBundleExecutable": "Lumira",
-        "CFBundleIdentifier": "io.github.ursoalbo.lumira-studio", "CFBundlePackageType": "APPL", "CFBundleIconFile": "lumira",
+        "CFBundleIdentifier": APP_ID, "CFBundlePackageType": "APPL", "CFBundleIconFile": "lumira",
         "CFBundleShortVersionString": version, "CFBundleVersion": version, "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True, "LSUIElement": True}))
     # "-" signs without a certificate. Apple Silicon needs at least that.
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
@@ -144,7 +158,7 @@ def main():
     DIST.mkdir(exist_ok=True)
     name = f"Lumira-{version}-{key}"
     if key == "linux-x64":
-        package_linux(exe, name)
+        package_linux(exe, name, version)
     elif key == "macos-arm64":
         package_macos(exe, name, version)
     else:
