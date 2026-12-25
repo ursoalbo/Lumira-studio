@@ -41,18 +41,17 @@ Most local AI image tools require hours of setup, command-line tricks, and messy
 ## How It Works (3 Easy Steps)
 
 <p align="center">
-  <img src="docs/how_it_works.jpg" alt="How Lumira Works in 3 Easy Steps" width="100%" />
+  <img src="docs/portable/demo.gif" alt="Lumira running from a USB drive: setup, finding a model on the computer, copying it, and making an image" width="100%" />
 </p>
 
 ### 1. Download one file
-Get the file for your system from the [Releases page](https://github.com/ursoalbo/Lumira-studio/releases), put it on your USB stick or in any folder, and open it.
+Get the file for your system from the [Releases page](https://github.com/ursoalbo/Lumira-studio/releases), put it on your USB stick or in any folder, and open it. The guide for your system shows every step, with pictures.
 
-| System | File | First time you open it |
+| System | File | Guide |
 | :--- | :--- | :--- |
-| **Windows** | `Lumira-…-windows-x64.exe` | If SmartScreen appears: **More info → Run anyway**. |
-| **Linux** | `Lumira-…-linux-x64.AppImage` | Make it executable: `chmod +x Lumira-*`. Needs FUSE, which most desktops have. |
-| **Linux** | `Lumira-…-linux-x64.run` | Same app, works without FUSE: `chmod +x Lumira-*`, then run it. |
-| **macOS** | `Lumira-…-macos-arm64.zip` | Unzip, **move Lumira to your stick or a folder with Finder**, open it, then allow it in **System Settings → Privacy & Security → Open Anyway**. |
+| **Windows** | `Lumira-…-windows-x64.exe` | **[Windows guide](docs/WINDOWS.md)** |
+| **Linux** | `Lumira-…-linux-x64.AppImage` or `.run` | **[Linux guide](docs/LINUX.md)** |
+| **macOS** *(experimental)* | `Lumira-…-macos-arm64.zip` | **[macOS guide](docs/MACOS.md)** |
 
 Lumira makes a `Lumira` folder next to that file and keeps everything in it, including its own Python. You don't need Python, Git or admin rights, and nothing is installed on the computer. The only things that must already be there are the graphics driver and a web browser.
 
@@ -68,6 +67,9 @@ Setup opens by itself the first time. Later, it's the glowing **`⚡ Setup`** bu
 Type what you imagine, pick a ratio (**`1:1`**, **`3:4`**, **`4:3`**, **`9:16`**, **`16:9`**) and resolution (**`512`** up to **`2048 · 2K`**), and hit **`Generate`**.
 
 ### One stick for every computer
+
+![One stick, three systems](docs/portable/one-stick.png)
+
 1. Format the stick as **exFAT**. FAT32 can't hold the main models, and Windows and macOS don't both write to NTFS or ext4.
 2. Put the Windows, Linux and macOS files on it, side by side. They share one `Lumira` folder.
 3. In **`⚡ Setup → ⚙ Custom Install`**, tick the engines for the other systems. Any computer can prepare them for the rest.
@@ -99,7 +101,7 @@ Models, images, your library and settings are shared. Paths that only make sense
 | **OS** | Windows 10 (64-bit), Linux with glibc 2.28+ (64-bit), or macOS 14 | Windows 11, a recent Linux, or the latest macOS |
 | **GPU** | NVIDIA GTX 16 / RTX with 8 GB VRAM and driver 580+, or Apple M1 *(experimental)* | NVIDIA RTX 3060 12 GB or better |
 | **RAM** | 16 GB | 32–64 GB |
-| **Disk Space** | ~20 GB free | ~35 GB free (SSD recommended) |
+| **Disk Space** | ~20 GB free | ~40 GB free (SSD recommended) |
 | **USB stick** | exFAT | A USB 3 SSD: loading models from a slow stick takes minutes |
 
 > **Tip:** Lumira uses your PC's own GPU memory efficiently (DynamicVRAM), so a **12 GB RTX 3060** runs the full **BF16** model cleanly (~30 seconds per `1024×1024` image in **Fast 8s** mode).
