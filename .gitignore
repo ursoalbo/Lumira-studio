@@ -1,0 +1,28 @@
+# Large bundled runtime & models (downloaded by Install.bat / Setup wizard)
+engine/
+models/
+cache/
+
+# User data & generated images
+input/
+output/
+logs/
+backups/
+library/
+
+# Local user settings & history
+app/config.json
+app/history.json
+app/favorites.json
+app/presets.json
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# OS files
+Thumbs.db
+desktop.ini
+.DS_Store

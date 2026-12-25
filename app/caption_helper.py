@@ -1,0 +1,137 @@
+r"""
+Standalone offline image-to-prompt helper for Lumira.
+Supports:
+  - joycaption (default): heavlav/llama-joycaption-beta-one-hf-llava-4bit (~5.5 GB, uncensored)
+  - florence:             microsoft/Florence-2-large (~1.5 GB, lighter fallback)
+
+Supports both one-shot mode (--image) and persistent warm mode (--serve)
+where JSON commands {"image": "..."} are read from stdin and RESULT: lines written to stdout.
+"""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def load_joycaption(hub_dir: Path, model_id: str):
+    import torch
+    from transformers import AutoProcessor, LlavaForConditionalGeneration
+
+    print("STATUS: Loading JoyCaption Beta One 4-bit...", flush=True)
+    processor = AutoProcessor.from_pretrained(model_id, cache_dir=str(hub_dir))
+    model = LlavaForConditionalGeneration.from_pretrained(
+        model_id,
+        torch_dtype=torch.bfloat16,
+        device_map="auto",
+        cache_dir=str(hub_dir),
+    )
+    model.eval()
+    return processor, model
+
+
+def infer_joycaption(processor, model, image_path: str) -> str:
+    import torch
+    from PIL import Image
+
+    print("STATUS: Analyzing image with JoyCaption...", flush=True)
+    image = Image.open(image_path).convert("RGB")
+    convo = [
+        {"role": "system", "content": "You are a helpful image captioner."},
+        {
+            "role": "user",
+            "content": (
+                "Write a detailed, straightforward descriptive prompt for this image suitable for "
+                "reproducing it in a text-to-image model. Include subject, pose, expression, clothing, "
+                "setting, lighting, camera angle, colors, and style. Output only the prompt."
+            ),
+        },
+    ]
+    convo_string = processor.apply_chat_template(convo, tokenize=False, add_generation_prompt=True)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    inputs = processor(text=[convo_string], images=[image], return_tensors="pt").to(device)
+    if "pixel_values" in inputs:
+        inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
+
+    with torch.inference_mode():
+        gen_ids = model.generate(**inputs, max_new_tokens=320, do_sample=True, temperature=0.5, top_p=0.9)[0]
+    gen_ids = gen_ids[inputs["input_ids"].shape[1]:]
+    return processor.tokenizer.decode(gen_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False).strip()
+
+
+def load_florence(hub_dir: Path, model_id: str):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoProcessor
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.float16 if device == "cuda" else torch.float32
+    print("STATUS: Loading Florence-2-large...", flush=True)
+    processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True, cache_dir=str(hub_dir))
+    model = AutoModelForCausalLM.from_pretrained(
+        model_id, trust_remote_code=True, torch_dtype=dtype, attn_implementation="eager", cache_dir=str(hub_dir)
+    ).to(device)
+    return processor, model, device, dtype
+
+
+def infer_florence(bundle, image_path: str, task: str = "<MORE_DETAILED_CAPTION>") -> str:
+    import torch
+    from PIL import Image
+
+    processor, model, device, dtype = bundle
+    print("STATUS: Analyzing image with Florence-2-large...", flush=True)
+    image = Image.open(image_path).convert("RGB")
+    inputs = processor(text=task, images=image, return_tensors="pt").to(device, dtype)
+    with torch.inference_mode():
+        generated_ids = model.generate(input_ids=inputs["input_ids"], pixel_values=inputs["pixel_values"], max_new_tokens=512, num_beams=3, do_sample=False)
+    generated_text = processor.batch_decode(generated_ids, skip_special_tokens=False)[0]
+    parsed = processor.post_process_generation(generated_text, task=task, image_size=(image.width, image.height))
+    return str(parsed.get(task, "") if isinstance(parsed, dict) else parsed).strip()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--image", default="")
+    parser.add_argument("--cache-dir", required=True)
+    parser.add_argument("--engine", default="joycaption", choices=["joycaption", "florence"])
+    parser.add_argument("--serve", action="store_true", help="Keep model warm in VRAM reading JSON requests from stdin")
+    args = parser.parse_args()
+
+    cache_dir = Path(args.cache_dir).resolve()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    hub_dir = cache_dir / "hub"
+    os.environ["HF_HOME"] = str(cache_dir)
+    os.environ["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
+    os.environ["TRANSFORMERS_CACHE"] = str(cache_dir / "transformers")
+
+    try:
+        if args.engine == "florence":
+            bundle = load_florence(hub_dir, "microsoft/Florence-2-large")
+            run_fn = lambda img: infer_florence(bundle, img)
+        else:
+            proc, mod = load_joycaption(hub_dir, "heavlav/llama-joycaption-beta-one-hf-llava-4bit")
+            run_fn = lambda img: infer_joycaption(proc, mod, img)
+
+        if args.serve:
+            print("READY", flush=True)
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                if line == "QUIT":
+                    break
+                try:
+                    req = json.loads(line)
+                    cap = run_fn(req["image"])
+                    print(f"RESULT:{json.dumps({'ok': True, 'prompt': cap})}", flush=True)
+                except Exception as exc:
+                    print(f"RESULT:{json.dumps({'ok': False, 'error': str(exc)})}", flush=True)
+        else:
+            cap = run_fn(args.image)
+            print(f"RESULT:{cap}", flush=True)
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

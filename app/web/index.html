@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumira Studio — Portable AI Image Engine</title>
+  <link rel="icon" href="/static/icon.png" type="image/png" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-card">
+      <div class="drop-icon">⬇</div>
+      <div class="drop-title">Drop image to load</div>
+      <div class="drop-sub">Use as Reference (I2I) or restore embedded PNG prompt settings</div>
+    </div>
+  </div>
+
+  <!-- Slim Left Icon Rail -->
+  <nav class="rail">
+    <div class="brand-logo" title="Lumira Studio (Portable)">
+      <img src="/static/icon.png" alt="Lumira" onerror="this.style.display='none'" />
+    </div>
+    <button class="rail-btn active" data-view="studio" title="Create & Preview">
+      <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.7l-5 4 1.8 6.3L12 17.4 7.2 21 9 14.7l-5-4 6.1-1.9z"/></svg>
+      <span>Create</span>
+    </button>
+    <button class="rail-btn" data-view="gallery" title="Gallery — Browse all outputs">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span>Gallery</span>
+    </button>
+    <button class="rail-btn" data-view="library" title="Asset Library — Characters, Clothing, Items & Environments">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 19c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.2"/><path d="M16.5 13.5c2.5.3 4.5 2.4 4.5 5"/></svg>
+      <span>Library</span>
+    </button>
+    <button class="rail-btn" data-view="models" title="Model Manager — Download & verify models">
+      <svg viewBox="0 0 24 24"><path d="M12 3L3 8l9 5 9-5-9-5zm-9 9l9 5 9-5m-18 4l9 5 9-5"/></svg>
+      <span>Models</span>
+    </button>
+    <button class="rail-btn" data-view="logs" title="Backend Logs">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span>Logs</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" data-view="settings" title="Settings & Portable Diagnostics">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h.09a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.09a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- Main Shell -->
+  <div class="shell">
+    <!-- Top Minimal Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="app-title">Lumira</span>
+        <span class="badge-portable">PORTABLE</span>
+        <div class="status-pill" id="status-pill" title="ComfyUI backend status">
+          <span class="dot offline" id="status-dot"></span>
+          <span id="status-text">Offline</span>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="tele-pill" id="pill-vram" title="GPU Video Memory used / total">VRAM --</div>
+        <div class="tele-pill" id="pill-gpu" title="GPU utilization and temperature">GPU --</div>
+        <div class="tele-pill" id="pill-ram" title="System RAM used / total">RAM --</div>
+        <button class="btn-setup" id="btn-setup" title="Check installed models & download missing recommended or custom bundle">⚡ Setup</button>
+        <button class="btn-ghost green" id="btn-start" title="Start bundled ComfyUI backend (~20s)">▶ Start</button>
+        <button class="btn-ghost red" id="btn-stop" title="Stop ComfyUI backend and free VRAM/RAM">■ Stop</button>
+        <button class="btn-ghost" id="btn-quit" title="Cleanly stop ComfyUI, clean temp inputs, and shut down Lumira">⏻ Quit</button>
+      </div>
+    </header>
+
+    <!-- VIEW: STUDIO -->
+    <main class="view active" id="view-studio">
+      <div class="studio-layout">
+        <!-- Center Stage -->
+        <section class="stage">
+          <div class="stage-canvas" id="stage-canvas">
+            <div class="stage-empty" id="stage-empty">
+              <div class="empty-glow"></div>
+              <h2>Create something extraordinary</h2>
+              <p>Type a prompt below, or drag &amp; drop a reference image anywhere.<br/>Click <strong>Generate</strong> — Lumira auto-starts ComfyUI if needed.</p>
+            </div>
+            <img id="preview-img" class="hidden" alt="Generated preview" />
+            <!-- Interactive Wipe Compare overlay -->
+            <div id="compare-wrap" class="compare-wrap hidden">
+              <img id="cmp-after" class="cmp-img" alt="After" />
+              <div id="cmp-before-clip" class="cmp-before-clip">
+                <img id="cmp-before" class="cmp-img" alt="Before" />
+              </div>
+              <div id="cmp-divider" class="cmp-divider"><div class="cmp-handle">⇄</div></div>
+            </div>
+
+            <!-- Draft 4x 2x2 Picker Grid -->
+            <div id="draft-grid-wrap" class="draft-grid-wrap hidden">
+              <div class="draft-grid" id="draft-grid"></div>
+              <div class="draft-actions hidden" id="draft-actions">
+                <span id="draft-selected-lbl" class="muted small">Selected seed: --</span>
+                <button class="btn-generate" id="btn-render-seed" style="padding:7px 14px;font-size:12px;">★ Render High-Res (Same Seed)</button>
+                <button class="btn-enhance" id="btn-render-i2i" style="padding:7px 14px;font-size:12px;">🔒 Refine High-Res (I2I Lock)</button>
+                <button class="btn-mini" id="btn-draft-close">Close Grid</button>
+              </div>
+            </div>
+
+            <!-- Interactive Inpainting / Mask Brush Overlay (#5) -->
+            <div id="mask-wrap" class="mask-wrap hidden">
+              <canvas id="mask-canvas"></canvas>
+              <div class="mask-bar">
+                <span class="small muted">Paint region to edit:</span>
+                <input id="mask-brush" type="range" min="8" max="90" value="32" style="width:110px;" />
+                <button class="btn-mini" id="btn-mask-clear">Clear</button>
+                <button class="btn-generate" id="btn-mask-save" style="padding:5px 12px;font-size:11px;">Save Mask as Ref</button>
+                <button class="btn-mini red" id="btn-mask-close">Close</button>
+              </div>
+            </div>
+
+            <!-- Floating corner controls -->
+            <div class="stage-actions hidden" id="stage-actions">
+              <button class="glass-btn" id="btn-save-asset" title="Save this image as a Character, Clothing, Item, or Environment in the Library">＋ Library</button>
+              <button class="glass-btn" id="btn-upscale" title="Upscale this image 2× with RealESRGAN x4plus">↑ Upscale 2×</button>
+              <button class="glass-btn" id="btn-mask-open" title="Paint a mask over the image for targeted editing">🖌 Mask</button>
+              <button class="glass-btn" id="btn-compare" title="Toggle interactive Before / After wipe slider">⇄ Compare</button>
+              <button class="glass-btn" id="btn-zoom" title="Open full-size image in new tab">⤢ Full Size</button>
+              <button class="glass-btn" id="btn-open-out" title="Open output folder in Explorer">📂 Folder</button>
+            </div>
+          </div>
+
+          <!-- Floating Prompt Dock -->
+          <div class="prompt-dock">
+            <div class="dock-progress hidden" id="dock-progress">
+              <div class="prog-track"><div class="prog-fill" id="prog-fill"></div></div>
+              <span id="prog-text">Queued...</span>
+              <button class="btn-mini red" id="btn-cancel">Cancel</button>
+            </div>
+            <div class="dock-row">
+              <textarea id="prompt-input" rows="2" placeholder="Describe your image... (e.g. sunlit cliff overlooking the Aegean Sea, golden hour, 85mm portrait)"></textarea>
+              <div class="dock-controls">
+                <div style="display:flex;gap:5px;">
+                  <button class="btn-enhance" id="btn-enhance" style="flex:1;" title="Offline smart prompt enhancer (no external API needed)">✨ Enhance</button>
+                  <button class="btn-mini" id="btn-copy-prompt" title="Copy prompt to clipboard">Copy</button>
+                </div>
+                <div style="display:flex;gap:5px;">
+                  <button class="btn-ghost" id="btn-draft4" title="Generate 4 fast low-res previews with the selected aspect ratio, then pick one to render at full resolution">Draft 4×</button>
+                  <button class="btn-generate" id="btn-generate" style="flex:1;" title="Generate image(s) at the selected Resolution & Aspect Ratio">Generate</button>
+                </div>
+              </div>
+            </div>
+            <div class="dock-footer">
+              <div class="pill-group" id="ratio-group" title="Output aspect ratio">
+                <button class="chip active" data-size="1024x1024">1:1</button>
+                <button class="chip" data-size="896x1152">3:4</button>
+                <button class="chip" data-size="1152x896">4:3</button>
+                <button class="chip" data-size="720x1280">9:16</button>
+                <button class="chip" data-size="1280x720">16:9</button>
+              </div>
+              <div class="pill-group" id="mode-group" title="Sampling speed & quality preset">
+                <button class="chip active" data-mode="turbo8">Fast 8s</button>
+                <button class="chip" data-mode="turbo4">Draft 4s</button>
+                <button class="chip" data-mode="std35">Best 35s</button>
+              </div>
+              <span class="dock-status" id="res-readout" title="Current output resolution (W×H)">1024×1024</span>
+              <span class="dock-status" id="dock-status">Ready</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Slim Inspector -->
+        <aside class="inspector">
+          <div class="insp-card">
+            <div class="insp-title">Style Chips</div>
+            <div class="style-chips" id="style-chips"></div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-title">
+              <span>Reference Images (I2I)</span>
+              <span class="muted" id="ref-count">0/4</span>
+            </div>
+            <div class="ref-drop" id="ref-drop">
+              <div id="ref-strip" class="ref-strip"><span class="muted small">Drop image or click + Add</span></div>
+            </div>
+            <div class="insp-btn-row">
+              <button class="btn-mini" id="btn-add-ref" title="Browse reference image(s)">+ Add</button>
+              <button class="btn-mini" id="btn-ref-lib" title="Jump to Asset Library to pick a Character, Clothing, Item, or Environment">Library</button>
+              <button class="btn-mini purple" id="btn-extract" title="Extract detailed uncensored reproduction prompt locally (JoyCaption Beta One 4-bit or Florence-2-large)">🔍 Extract</button>
+              <button class="btn-mini" id="btn-clear-ref" title="Clear all reference images">Clear</button>
+            </div>
+            <input type="file" id="ref-file-input" accept="image/*" multiple hidden />
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-title">Presets</div>
+            <select id="preset-select" title="Load saved prompt preset"></select>
+            <div class="insp-btn-row">
+              <button class="btn-mini" id="btn-save-preset">Save</button>
+              <button class="btn-mini red" id="btn-del-preset">Delete</button>
+            </div>
+          </div>
+
+          <div class="insp-card">
+            <div class="insp-title">Model &amp; Sampling</div>
+            <label class="field-lbl">Diffusion Model</label>
+            <select id="model-select" title="Active model from models/diffusion_models/"></select>
+            <label class="field-lbl">Text Encoder</label>
+            <select id="clip-select" title="Active encoder from models/text_encoders/"></select>
+
+            <label class="field-lbl" title="Target resolution tier for single renders and Draft 4× upscaling">Resolution Tier</label>
+            <select id="res-tier">
+              <option value="512">512 (Fast Preview)</option>
+              <option value="768">768 (Medium)</option>
+              <option value="1024" selected>1024 (1K — Sweet Spot)</option>
+              <option value="1536">1536 (1.5K — High-Res)</option>
+              <option value="2048">2048 (2K — Max Native)</option>
+            </select>
+            <div class="two-col">
+              <div>
+                <label class="field-lbl" title="Output width in pixels (multiple of 32)">Width</label>
+                <input id="width-input" type="number" step="32" min="256" max="2048" value="1024" />
+              </div>
+              <div>
+                <label class="field-lbl" title="Output height in pixels (multiple of 32)">Height</label>
+                <input id="height-input" type="number" step="32" min="256" max="2048" value="1024" />
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div>
+                <label class="field-lbl" title="Number of variations per click">Batch</label>
+                <select id="batch-select">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option>6</option><option>8</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl" title="Fixed seed or -1 for random">Seed</label>
+                <div style="display:flex;gap:4px;">
+                  <input id="seed-input" type="number" value="-1" />
+                  <button class="btn-mini" id="btn-reuse-seed" title="Reuse seed from last generation">↺</button>
+                </div>
+              </div>
+            </div>
+            <div class="two-col">
+              <div>
+                <label class="field-lbl" title="Denoising steps">Steps</label>
+                <input id="steps-input" type="number" value="8" />
+              </div>
+              <div>
+                <label class="field-lbl" title="Prompt guidance (1.0 for Turbo, 5.0 for Best)">CFG</label>
+                <input id="cfg-input" type="number" step="0.5" value="1.0" />
+              </div>
+            </div>
+            <label class="field-lbl" title="Edit strength (1.0 = full transform)">Denoise: <span id="denoise-val">1.00</span></label>
+            <input id="denoise-input" type="range" min="0.1" max="1.0" step="0.05" value="1.0" />
+            <label class="field-lbl" title="Optional negative prompt">Negative Prompt</label>
+            <textarea id="neg-input" rows="2" placeholder="Optional things to avoid..."></textarea>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW: GALLERY -->
+    <main class="view" id="view-gallery">
+      <div class="page-head">
+        <h1>Gallery</h1>
+        <div class="page-tools">
+          <button class="chip" id="btn-gallery-fav" title="Show only starred favorites">★ Favorites</button>
+          <input id="gallery-search" type="text" placeholder="Filter by filename..." />
+          <button class="btn-ghost" id="btn-gallery-refresh">Refresh</button>
+          <button class="btn-ghost" id="btn-gallery-folder">Open Folder</button>
+        </div>
+      </div>
+      <div class="gallery-grid" id="gallery-grid"></div>
+    </main>
+
+    <!-- VIEW: ASSET LIBRARY -->
+    <main class="view" id="view-library">
+      <div class="page-head">
+        <h1>Asset Library</h1>
+        <div class="page-tools">
+          <input id="lib-search" type="text" placeholder="Search assets..." />
+          <button class="btn-mini purple" id="btn-lib-save-refs" title="Save your current Reference Strip image(s) into the Library">＋ Save Current Refs</button>
+          <button class="btn-ghost" id="btn-lib-upload" title="Upload an image from disk into the Library">＋ Upload Image</button>
+          <input type="file" id="lib-file-input" accept="image/*" hidden />
+        </div>
+      </div>
+      <div class="pill-group" id="lib-cat-group" style="padding:0 20px 12px;">
+        <button class="chip active" data-cat="all">All</button>
+        <button class="chip" data-cat="characters">👤 Characters</button>
+        <button class="chip" data-cat="clothing">👕 Clothing</button>
+        <button class="chip" data-cat="items">🎒 Items</button>
+        <button class="chip" data-cat="environments">🏞 Environments</button>
+      </div>
+      <div class="gallery-grid" id="library-grid"></div>
+    </main>
+
+    <!-- VIEW: MODELS -->
+    <main class="view" id="view-models">
+      <div class="page-head">
+        <h1>Model Manager</h1>
+        <div class="page-tools">
+          <button class="btn-enhance" id="btn-models-setup">⚡ Setup / Download All</button>
+          <button class="btn-ghost" id="btn-check-updates">Check Updates</button>
+          <button class="btn-ghost" id="btn-models-folder">Open Models Folder</button>
+        </div>
+      </div>
+      <div class="dl-bar hidden" id="dl-bar">
+        <div class="prog-track"><div class="prog-fill" id="dl-fill"></div></div>
+        <span id="dl-text">Downloading...</span>
+        <button class="btn-mini red" id="btn-dl-pause">Pause</button>
+      </div>
+      <div id="models-list" class="models-list"></div>
+      <div class="insp-card" style="margin:0 20px 18px;">
+        <div class="insp-title">Custom Hugging Face / Direct Download URL</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="custom-url" type="text" placeholder="https://huggingface.co/.../model.safetensors" style="flex:1;min-width:240px;" />
+          <select id="custom-cat" style="width:165px;">
+            <option value="diffusion_models">diffusion_models</option>
+            <option value="text_encoders">text_encoders</option>
+            <option value="vae">vae</option>
+            <option value="loras">loras</option>
+          </select>
+          <input id="custom-name" type="text" placeholder="Filename (optional)" style="width:180px;" />
+          <button class="btn-generate" id="btn-custom-dl" style="padding:7px 14px;">Download</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW: LOGS -->
+    <main class="view" id="view-logs">
+      <div class="page-head">
+        <h1>Backend Logs</h1>
+        <div class="page-tools">
+          <button class="btn-ghost" id="btn-logs-refresh">Refresh</button>
+          <button class="btn-ghost" id="btn-logs-folder">Open Logs Folder</button>
+        </div>
+      </div>
+      <pre class="log-box" id="log-box">Loading logs...</pre>
+    </main>
+
+    <!-- VIEW: SETTINGS -->
+    <main class="view" id="view-settings">
+      <div class="page-head"><h1>Settings &amp; Diagnostics</h1></div>
+      <div class="settings-grid">
+        <div class="insp-card">
+          <div class="insp-title">General</div>
+          <label class="field-lbl">Output Folder</label>
+          <div style="display:flex;gap:6px;">
+            <input id="set-output" type="text" readonly />
+            <button class="btn-mini" id="btn-pick-output">Browse...</button>
+          </div>
+          <label class="field-lbl">Offline Image-to-Prompt Engine</label>
+          <select id="set-captioner">
+            <option value="joycaption">JoyCaption Beta One (4-bit, Uncensored — Recommended)</option>
+            <option value="florence">Florence-2-large (Lighter ~1.5 GB option)</option>
+          </select>
+          <label class="field-lbl">ComfyUI Backend Port</label>
+          <input id="set-port" type="number" value="8188" />
+          <div class="muted small" style="margin:6px 0;">100% self-contained: <strong>Extract</strong> runs locally inside <code>models\captioners\</code> and <strong>Enhance</strong> runs offline. No external servers needed.</div>
+          <label class="chk"><input type="checkbox" id="set-warm" /> Keep JoyCaption warm in VRAM (faster batch Extract; auto-unloads before Generate)</label>
+          <label class="chk"><input type="checkbox" id="set-clean-drafts" /> Auto-delete unpicked Draft 4× previews when promoting one</label>
+          <label class="chk"><input type="checkbox" id="set-slug" /> Include prompt slug in output filenames</label>
+          <label class="chk"><input type="checkbox" id="set-clean" /> Auto-clean temp reference files</label>
+          <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+            <button class="btn-generate" id="btn-save-settings">Save Settings</button>
+            <button class="btn-ghost" id="btn-backup-zip" title="Export Library, presets, favorites, and config as a portable .zip snapshot in D:\Lumira\backups">📦 Export Backup .zip</button>
+            <button class="btn-ghost" id="btn-mirror-usb" title="Incrementally mirror D:\Lumira to an external drive via robocopy">💾 Mirror to USB</button>
+            <button class="btn-ghost red" id="btn-clear-cache" title="Delete isolated caches and temp studio_ref_* files">Clear Cache</button>
+          </div>
+        </div>
+        <div class="insp-card">
+          <div class="insp-title">Portable Diagnostics</div>
+          <div id="diag-box" class="diag-box">Click Refresh to inspect portable disk usage.</div>
+          <button class="btn-ghost" id="btn-diag-refresh" style="margin-top:10px;">Refresh Diagnostics</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- First-Run Setup / Download All Modal -->
+  <div id="setup-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>Setup &amp; Download Models</h2>
+          <div class="muted small" id="setup-sys-info">Detecting GPU, RAM, and disk space...</div>
+        </div>
+        <button class="btn-mini" id="btn-setup-close">✕</button>
+      </div>
+      <div class="pill-group" style="margin:10px 0;">
+        <button class="chip active" id="tab-setup-rec">★ Recommended for This PC</button>
+        <button class="chip" id="tab-setup-custom">⚙ Custom Install</button>
+      </div>
+      <div class="muted small" id="setup-tier-label" style="margin-bottom:8px;"></div>
+      <div id="setup-items-list" class="setup-list"></div>
+      <div class="modal-foot">
+        <span id="setup-total-lbl" class="muted small">Total to download: 0.00 GB</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" id="btn-setup-cancel">Close</button>
+          <button class="btn-generate" id="btn-setup-go">Download Missing</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save to Asset Library Modal -->
+  <div id="lib-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:480px;">
+      <div class="modal-head">
+        <div>
+          <h2>Save to Asset Library</h2>
+          <div class="muted small" id="lib-modal-sub">Reusable across scenes (up to 4 combined references)</div>
+        </div>
+        <button class="btn-mini" id="btn-lib-close">✕</button>
+      </div>
+      <label class="field-lbl" style="margin-top:10px;">Asset Name</label>
+      <input id="lib-name" type="text" placeholder="e.g. Elena, Leather Jacket, Silver Sword, Rainy Tokyo" />
+      <label class="field-lbl">Category</label>
+      <select id="lib-cat">
+        <option value="characters">👤 Character</option>
+        <option value="clothing">👕 Clothing / Outfit</option>
+        <option value="items">🎒 Item / Prop</option>
+        <option value="environments">🏞 Environment / Background</option>
+      </select>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+        <label class="field-lbl" style="margin:0;">Locked Description (appended automatically when used)</label>
+        <button class="btn-mini purple" id="btn-lib-describe" title="Auto-write description using JoyCaption Beta One (or Florence-2)">🔍 Describe</button>
+      </div>
+      <textarea id="lib-desc" rows="3" placeholder="e.g. young woman with wavy brown hair, hazel eyes, freckles, natural warm smile"></textarea>
+      <div class="modal-foot">
+        <span class="muted small">Stored in D:\Lumira\library\</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" id="btn-lib-cancel">Cancel</button>
+          <button class="btn-generate" id="btn-lib-confirm">Save Asset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
