@@ -14,6 +14,14 @@ import sys
 from pathlib import Path
 
 
+def pick_device() -> str:
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def load_joycaption(hub_dir: Path, model_id: str):
     import torch
     from transformers import AutoProcessor, LlavaForConditionalGeneration
@@ -48,7 +56,7 @@ def infer_joycaption(processor, model, image_path: str) -> str:
         },
     ]
     convo_string = processor.apply_chat_template(convo, tokenize=False, add_generation_prompt=True)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = pick_device()
     inputs = processor(text=[convo_string], images=[image], return_tensors="pt").to(device)
     if "pixel_values" in inputs:
         inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
@@ -63,8 +71,8 @@ def load_florence(hub_dir: Path, model_id: str):
     import torch
     from transformers import AutoModelForCausalLM, AutoProcessor
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.float16 if device == "cuda" else torch.float32
+    device = pick_device()
+    dtype = torch.float16 if device != "cpu" else torch.float32
     print("STATUS: Loading Florence-2-large...", flush=True)
     processor = AutoProcessor.from_pretrained(model_id, trust_remote_code=True, cache_dir=str(hub_dir))
     model = AutoModelForCausalLM.from_pretrained(
@@ -101,7 +109,7 @@ def main():
     hub_dir = cache_dir / "hub"
     os.environ["HF_HOME"] = str(cache_dir)
     os.environ["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
-    os.environ["TRANSFORMERS_CACHE"] = str(cache_dir / "transformers")
+    os.environ["HF_HUB_CACHE"] = str(hub_dir)
 
     try:
         if args.engine == "florence":

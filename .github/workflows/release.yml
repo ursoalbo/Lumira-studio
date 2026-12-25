@@ -1,0 +1,65 @@
+name: Build
+
+# Every push and pull request is built and tested on real Windows, Linux and macOS machines.
+# Pushing a tag such as v1.0.0 also puts the files in a draft release, for a person to publish.
+on:
+  push:
+    branches: [main, portable-all-platforms]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, rust: x86_64-pc-windows-msvc }
+          - { os: ubuntu-24.04, rust: x86_64-unknown-linux-musl }
+          - { os: macos-26, rust: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.rust }}
+      - run: python -m unittest discover tests
+      - run: python packaging/build.py
+      - run: cargo test --locked --target ${{ matrix.rust }}
+        working-directory: launcher
+      - run: python packaging/smoke_test.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: dist/*
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: build/screenshots/*
+          if-no-files-found: ignore
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "*-*"
+          path: all
+      - run: |
+          mkdir dist && find all -name 'Lumira-*' -type f -exec mv {} dist/ \;
+          cd dist && sha256sum Lumira-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --title "Lumira Studio ${GITHUB_REF_NAME#v}" --generate-notes ./*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
