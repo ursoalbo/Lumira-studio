@@ -299,6 +299,7 @@
         <h1>Model Manager</h1>
         <div class="page-tools">
           <button class="btn-enhance" id="btn-models-setup">⚡ Setup / Download All</button>
+          <button class="btn-ghost" id="btn-scan" title="Find models other AI apps already downloaded">🔎 Find on This Computer</button>
           <button class="btn-ghost" id="btn-check-updates">Check Updates</button>
           <button class="btn-ghost" id="btn-models-folder">Open Models Folder</button>
         </div>
@@ -355,15 +356,15 @@
           </select>
           <label class="field-lbl">ComfyUI Backend Port</label>
           <input id="set-port" type="number" value="8188" />
-          <div class="muted small" style="margin:6px 0;">100% self-contained: <strong>Extract</strong> runs locally inside <code>models\captioners\</code> and <strong>Enhance</strong> runs offline. No external servers needed.</div>
+          <div class="muted small" style="margin:6px 0;">100% self-contained: <strong>Extract</strong> runs locally inside <code>models/captioners/</code> and <strong>Enhance</strong> runs offline. No external servers needed.</div>
           <label class="chk"><input type="checkbox" id="set-warm" /> Keep JoyCaption warm in VRAM (faster batch Extract; auto-unloads before Generate)</label>
           <label class="chk"><input type="checkbox" id="set-clean-drafts" /> Auto-delete unpicked Draft 4× previews when promoting one</label>
           <label class="chk"><input type="checkbox" id="set-slug" /> Include prompt slug in output filenames</label>
           <label class="chk"><input type="checkbox" id="set-clean" /> Auto-clean temp reference files</label>
           <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
             <button class="btn-generate" id="btn-save-settings">Save Settings</button>
-            <button class="btn-ghost" id="btn-backup-zip" title="Export Library, presets, favorites, and config as a portable .zip snapshot in D:\Lumira\backups">📦 Export Backup .zip</button>
-            <button class="btn-ghost" id="btn-mirror-usb" title="Incrementally mirror D:\Lumira to an external drive via robocopy">💾 Mirror to USB</button>
+            <button class="btn-ghost" id="btn-backup-zip" title="Export Library, presets, favorites, and config as a portable .zip in Lumira's backups folder">📦 Export Backup .zip</button>
+            <button class="btn-ghost" id="btn-mirror-usb" title="Copy new and changed files to a USB stick or another folder">💾 Mirror to USB</button>
             <button class="btn-ghost red" id="btn-clear-cache" title="Delete isolated caches and temp studio_ref_* files">Clear Cache</button>
           </div>
         </div>
@@ -374,6 +375,28 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Models already on this computer -->
+  <div id="scan-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>Models on This Computer</h2>
+          <div class="muted small" id="scan-status">Lumira can reuse models that other AI apps already downloaded.</div>
+        </div>
+        <button class="btn-ghost" id="btn-scan-close">✕</button>
+      </div>
+      <div id="scan-list" class="setup-list"></div>
+      <div class="muted small" id="scan-folders" style="margin:10px 0;"></div>
+      <div class="muted small" style="margin-bottom:10px;"><strong>Copy to Lumira</strong> works on every computer. <strong>Use from here</strong> saves space but only works on this one. Nothing leaves your computer.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn-generate" id="btn-scan-copy" disabled>Copy to Lumira</button>
+        <button class="btn-ghost" id="btn-scan-use" disabled>Use from here</button>
+        <button class="btn-ghost" id="btn-scan-folder">＋ Add a folder</button>
+        <button class="btn-ghost" id="btn-scan-start">Search again</button>
+      </div>
+    </div>
   </div>
 
   <!-- First-Run Setup / Download All Modal -->
@@ -395,6 +418,7 @@
       <div class="modal-foot">
         <span id="setup-total-lbl" class="muted small">Total to download: 0.00 GB</span>
         <div style="display:flex;gap:8px;">
+          <button class="btn-ghost" id="btn-setup-scan" title="Find models other AI apps already downloaded">🔎 Find on This Computer</button>
           <button class="btn-ghost" id="btn-setup-cancel">Close</button>
           <button class="btn-generate" id="btn-setup-go">Download Missing</button>
         </div>
@@ -427,7 +451,7 @@
       </div>
       <textarea id="lib-desc" rows="3" placeholder="e.g. young woman with wavy brown hair, hazel eyes, freckles, natural warm smile"></textarea>
       <div class="modal-foot">
-        <span class="muted small">Stored in D:\Lumira\library\</span>
+        <span class="muted small">Stored in Lumira's library folder</span>
         <div style="display:flex;gap:8px;">
           <button class="btn-ghost" id="btn-lib-cancel">Cancel</button>
           <button class="btn-generate" id="btn-lib-confirm">Save Asset</button>

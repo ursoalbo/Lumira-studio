@@ -26,3 +26,10 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# builds and personal settings
+settings/
+build/
+dist/
+launcher/target/
+launcher/payload/

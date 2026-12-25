@@ -1,0 +1,6 @@
+-r comfyui.in
+accelerate
+bitsandbytes
+huggingface_hub
+torch==2.14.1
+torchvision==0.29.1
