@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -134,6 +135,28 @@ def popen_group(cmd, **kwargs) -> subprocess.Popen:
     proc = subprocess.Popen([str(c) for c in cmd], **kwargs)
     _children[:] = [p for p in _children if p.poll() is None] + [proc]
     return proc
+
+
+def when_parent_exits(callback):
+    """
+    Calls back once whoever started us closes our stdin, which also happens if it crashes.
+    The pipe is moved off stdin first. On Windows a waiting read blocks every other look at
+    the same pipe, and many libraries look at stdin while they load.
+    """
+    pipe = os.dup(0)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+
+    def wait():
+        try:
+            while os.read(pipe, 1024):
+                pass
+        except OSError:
+            pass
+        callback()
+
+    threading.Thread(target=wait, daemon=True).start()
 
 
 def stop_all():

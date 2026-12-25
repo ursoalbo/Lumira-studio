@@ -1750,16 +1750,6 @@ def show_running() -> int:
         return 1
 
 
-def watch_launcher():
-    """The launcher holds our stdin. When it goes away, for any reason, so do we."""
-    try:
-        while sys.stdin.buffer.raw.read(1024):
-            pass
-    except (OSError, ValueError, AttributeError):
-        pass
-    STATE.shutdown()
-
-
 def main():
     if "--show" in sys.argv:
         sys.exit(show_running())
@@ -1768,7 +1758,7 @@ def main():
     url = f"http://127.0.0.1:{port}"
     URL_FILE.write_text(url, encoding="utf-8")
     if "--launched" in sys.argv:
-        threading.Thread(target=watch_launcher, daemon=True).start()
+        plat.when_parent_exits(STATE.shutdown)
     if "--no-open" not in sys.argv:
         threading.Thread(target=watch_window, daemon=True).start()
     print(f"Lumira running at {url}", flush=True)

@@ -1153,6 +1153,7 @@ $("btn-scan-copy").onclick = async () => {
   const res = await api("/api/scan/copy", { method: "POST", body: JSON.stringify({ ids: [...scanSelected] }) });
   if (!res.ok) { alert(res.message); return; }
   $("scan-modal").classList.add("hidden");
+  copyShown = true;  // a small copy can be done before the next status check
   setStatus("Copying models to Lumira...");
 };
 $("btn-scan-use").onclick = async () => {

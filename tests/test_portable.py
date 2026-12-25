@@ -156,6 +156,32 @@ def _alive(pid: int) -> bool:
     return bool(out) and not out.startswith("Z")
 
 
+class RunnerTests(TempCase):
+    """comfy_runner.py starts ComfyUI. It keeps watching its stdin the whole time."""
+
+    def run_script(self, code: str):
+        self.put("comfy/main.py", code.encode())
+        proc = subprocess.Popen([sys.executable, str(REPO / "app/comfy_runner.py"), str(self.tmp / "comfy"), "main.py", "x"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def test_watching_stdin_does_not_block_the_program(self):
+        proc = self.run_script("import time; time.sleep(1)\nimport os, sys, ssl, sqlite3, ctypes, subprocess\n"
+                               "os.fstat(0); sys.stdin.isatty(); subprocess.run([sys.executable, '-c', 'pass'], check=True)\n"
+                               "print('fine', sys.argv[1], flush=True)")
+        self.assertEqual(proc.wait(timeout=30), 0)
+        self.assertEqual(proc.stdout.read().strip(), "fine x")
+
+    def test_it_ends_when_lumira_goes_away(self):
+        proc = self.run_script("import time; print('up', flush=True); time.sleep(60)")
+        self.assertEqual(proc.stdout.readline().strip(), "up")
+        proc.stdin.close()
+        self.assertEqual(proc.wait(timeout=10), 0)
+
+
 class LockTests(unittest.TestCase):
     def test_every_package_is_pinned_by_hash(self):
         for key in engine_setup.SYSTEMS:

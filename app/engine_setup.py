@@ -252,6 +252,7 @@ def install(root: Path, key: str, say=lambda text, pct=None: None, cancelled=lam
         for tag in spec["wheels"]:
             cmd += ["--platform", tag]
     env = plat.portable_env(root)
+    env["PATH"] = str(pip.parent)  # pip needs no other program, and must not run any it finds here
     env["PIP_CONFIG_FILE"] = os.devnull  # this computer's own pip settings do not apply
     log_path = root / "logs" / "engine-setup.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)

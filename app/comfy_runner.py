@@ -7,20 +7,13 @@ Usage: comfy_runner.py <folder> <script> [args...]
 import os
 import runpy
 import sys
-import threading
 
-
-def _watch_parent():
-    try:
-        while sys.stdin.buffer.raw.read(1024):
-            pass
-    finally:
-        os._exit(0)
+import platform_support as plat
 
 
 if __name__ == "__main__":
     folder, script = os.path.abspath(sys.argv[1]), sys.argv[2]
-    threading.Thread(target=_watch_parent, daemon=True).start()
+    plat.when_parent_exits(lambda: os._exit(0))
     os.chdir(folder)
     sys.path[0] = folder
     sys.argv = [os.path.join(folder, script)] + sys.argv[3:]
