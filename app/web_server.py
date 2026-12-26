@@ -696,17 +696,34 @@ class StudioState:
                     self.dl["item_id"] = it.get("id", it["filename"])
                     if it.get("category") == "captioners":
                         repo_id = it["filename"]
-                        self.dl["text"] = f"[{idx}/{len(items)}] Downloading {it['name']} (~{it.get('size_gb', '?')} GB)..."
-                        self.dl["progress"] = 10
-                        env = os.environ.copy()
+                        total_bytes_est = float(it.get("size_gb") or 5.5) * (1024**3)
                         hub_dir = CAPTION_CACHE / "hub"
                         hub_dir.mkdir(parents=True, exist_ok=True)
+                        blobs_dir = hub_dir / "blobs"
+                        base_bytes = sum(p.stat().st_size for p in blobs_dir.rglob("*") if p.is_file()) if blobs_dir.exists() else 0
+                        self.dl["text"] = f"[{idx}/{len(items)}] Downloading {it['name']} (~{it.get('size_gb', '?')} GB)..."
+                        self.dl["progress"] = 2
+                        env = os.environ.copy()
                         env["HF_HOME"] = str(CAPTION_CACHE)
                         env["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
                         py_code = f"from huggingface_hub import snapshot_download; snapshot_download('{repo_id}', cache_dir=r'{hub_dir}')"
-                        proc = subprocess.run([str(COMFY_PY), "-c", py_code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=CREATE_NO_WINDOW)
+                        proc = subprocess.Popen([str(COMFY_PY), "-c", py_code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=CREATE_NO_WINDOW)
+                        t0 = time.perf_counter()
+                        while proc.poll() is None:
+                            if self.pause_dl.is_set():
+                                kill_pid(proc.pid)
+                                self.dl["text"] = "Paused (partial download kept in cache)"
+                                return
+                            time.sleep(1.0)
+                            cur_bytes = sum(p.stat().st_size for p in blobs_dir.rglob("*") if p.is_file()) if blobs_dir.exists() else base_bytes
+                            got = max(0, cur_bytes - base_bytes)
+                            pct = min(98.0, (got / max(1.0, total_bytes_est)) * 100.0)
+                            spd = got / max(0.001, time.perf_counter() - t0) / (1024 * 1024)
+                            self.dl["progress"] = round(pct, 1)
+                            self.dl["text"] = f"[{idx}/{len(items)}] {it['name']} • {got/(1024**3):.2f}/{it.get('size_gb','?')} GB ({pct:.1f}%) • {spd:.1f} MB/s"
                         if proc.returncode != 0:
-                            raise RuntimeError(proc.stderr[-500:])
+                            err = proc.stderr.read()[-500:] if proc.stderr else f"Exit {proc.returncode}"
+                            raise RuntimeError(err)
                         self.dl["progress"] = round((idx / len(items)) * 100.0, 1)
                         continue
                     dest_dir = MODELS_DIR / it["category"]
@@ -962,6 +979,26 @@ class Handler(BaseHTTPRequestHandler):
             fname = body.get("name", "").replace("..", "").replace("/", "").replace("\\", "")
             (STATE.output_dir / fname).unlink(missing_ok=True)
             return self._send_json({"ok": True})
+        if p == "/api/gallery/batch_delete":
+            names = body.get("names") or []
+            removed = 0
+            for n in names:
+                fn = str(n).replace("..", "").replace("/", "").replace("\\", "")
+                fp = STATE.output_dir / fn
+                if fp.exists():
+                    fp.unlink(missing_ok=True)
+                    removed += 1
+            return self._send_json({"ok": True, "removed": removed})
+        if p == "/api/gallery/batch_favorite":
+            names = body.get("names") or []
+            favs = load_json(FAVORITES_FILE, [])
+            fset = set(favs)
+            for n in names:
+                if n and n not in fset:
+                    favs.append(n)
+                    fset.add(n)
+            save_json(FAVORITES_FILE, favs)
+            return self._send_json({"ok": True, "count": len(names)})
         if p == "/api/extract_prompt":
             ref_name = body.get("ref_file", "")
             fp = INPUT_DIR / ref_name

@@ -117,12 +117,14 @@
 
             <!-- Floating corner controls -->
             <div class="stage-actions hidden" id="stage-actions">
+              <button class="glass-btn" id="btn-variation" title="Generate a fresh variation with a new random seed">↻ Variation</button>
               <button class="glass-btn" id="btn-save-asset" title="Save this image as a Character, Clothing, Item, or Environment in the Library">＋ Library</button>
               <button class="glass-btn" id="btn-upscale" title="Upscale this image 2× with RealESRGAN x4plus">↑ Upscale 2×</button>
               <button class="glass-btn" id="btn-mask-open" title="Paint a mask over the image for targeted editing">🖌 Mask</button>
               <button class="glass-btn" id="btn-compare" title="Toggle interactive Before / After wipe slider">⇄ Compare</button>
               <button class="glass-btn" id="btn-zoom" title="Open full-size image in new tab">⤢ Full Size</button>
               <button class="glass-btn" id="btn-open-out" title="Open output folder in Explorer">📂 Folder</button>
+              <button class="glass-btn" id="btn-clear-stage" title="Clear the preview stage (keeps the saved image in output & Gallery)">✕ Clear</button>
             </div>
           </div>
 
@@ -269,6 +271,13 @@
           <button class="btn-ghost" id="btn-gallery-folder">Open Folder</button>
         </div>
       </div>
+      <div class="dl-bar hidden" id="gal-batch-bar">
+        <span id="gal-sel-count">0 selected</span>
+        <button class="btn-mini" id="btn-gal-sel-all">Select All</button>
+        <button class="btn-mini" id="btn-gal-sel-clear">Clear Selection</button>
+        <button class="btn-mini purple" id="btn-gal-fav-sel">★ Favorite Selected</button>
+        <button class="btn-mini red" id="btn-gal-del-sel">🗑 Delete Selected</button>
+      </div>
       <div class="gallery-grid" id="gallery-grid"></div>
     </main>
 
@@ -356,6 +365,7 @@
           <label class="field-lbl">ComfyUI Backend Port</label>
           <input id="set-port" type="number" value="8188" />
           <div class="muted small" style="margin:6px 0;">100% self-contained: <strong>Extract</strong> runs locally inside <code>models\captioners\</code> and <strong>Enhance</strong> runs offline. No external servers needed.</div>
+          <label class="chk"><input type="checkbox" id="set-start-empty" /> Always start with an empty stage (hide last generation on launch)</label>
           <label class="chk"><input type="checkbox" id="set-warm" /> Keep JoyCaption warm in VRAM (faster batch Extract; auto-unloads before Generate)</label>
           <label class="chk"><input type="checkbox" id="set-clean-drafts" /> Auto-delete unpicked Draft 4× previews when promoting one</label>
           <label class="chk"><input type="checkbox" id="set-slug" /> Include prompt slug in output filenames</label>

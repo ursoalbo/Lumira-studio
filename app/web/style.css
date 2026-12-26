@@ -271,7 +271,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent-2); }
   flex: 1; overflow-y: auto; padding: 0 20px 20px;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; align-content: start;
 }
-.gal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.gal-card { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.gal-card.selected { border-color: var(--accent-2); box-shadow: 0 0 0 2px rgba(139,92,246,0.45); }
+.gal-check { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; accent-color: var(--accent-2); cursor: pointer; z-index: 2; }
 .gal-card img { width: 100%; height: 180px; object-fit: cover; cursor: pointer; background: #090a0e; }
 .gal-meta { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .gal-name { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; }

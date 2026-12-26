@@ -24,6 +24,7 @@ let state = {
   draftItems: [],
   selectedDraft: null,
   draftRenderedCount: 0,
+  startEmptyStage: false,
 };
 
 const RATIO_MAP = {
@@ -172,6 +173,8 @@ async function loadConfig() {
 
   $("set-output").value = data.output_dir || "";
   $("set-captioner").value = cfg.captioner_engine || "joycaption";
+  $("set-start-empty").checked = Boolean(cfg.start_empty_stage);
+  state.startEmptyStage = Boolean(cfg.start_empty_stage);
   $("set-warm").checked = Boolean(cfg.keep_captioner_warm);
   $("set-clean-drafts").checked = cfg.auto_clean_drafts !== false;
   $("set-port").value = cfg.comfy_port || 8188;
@@ -534,6 +537,25 @@ $("btn-upscale").onclick = async () => {
   if (!res.ok) alert(res.message || "Upscale failed");
 };
 
+$("btn-variation").onclick = () => {
+  $("draft-grid-wrap").classList.add("hidden");
+  setStatus("Generating variation with new seed...");
+  submitGeneration({ seed: -1, batch: 1, is_draft: false });
+};
+
+$("btn-clear-stage").onclick = () => {
+  state.lastFile = null;
+  state.compareActive = false;
+  $("preview-img").src = "";
+  $("preview-img").classList.add("hidden");
+  $("compare-wrap").classList.add("hidden");
+  $("mask-wrap").classList.add("hidden");
+  $("draft-grid-wrap").classList.add("hidden");
+  $("stage-actions").classList.add("hidden");
+  $("stage-empty").classList.remove("hidden");
+  setStatus("Stage cleared");
+};
+
 // --- Mask Brush Overlay (#5) ---
 let maskDrawing = false;
 const maskCanvas = $("mask-canvas");
@@ -580,27 +602,91 @@ $("btn-mask-save").onclick = async () => {
   }
 };
 
-// --- Gallery View (with Favorites #6) ---
+// --- Gallery View (with Favorites #6 & Multi-select) ---
 let favOnlyFilter = false;
+let galSelected = new Set();
+let galCurrentFiles = [];
+
+function updateGalBatchBar() {
+  const count = galSelected.size;
+  $("gal-sel-count").textContent = `${count} selected`;
+  $("gal-batch-bar").classList.toggle("hidden", count === 0);
+}
+
 async function loadGallery() {
   const q = encodeURIComponent($("gallery-search").value.trim());
   const data = await api(`/api/gallery?q=${q}&fav=${favOnlyFilter ? "1" : "0"}`);
   const grid = $("gallery-grid");
-  if (!data.files?.length) { grid.innerHTML = `<div class="muted">${favOnlyFilter ? "No favorited images yet." : "No images found yet."}</div>`; return; }
-  grid.innerHTML = data.files.map((f) => `
-    <div class="gal-card">
-      <img src="/api/image/${encodeURIComponent(f.name)}" onclick="openFromGallery('${f.name}')" loading="lazy" />
+  galCurrentFiles = data.files || [];
+  const validNames = new Set(galCurrentFiles.map((f) => f.name));
+  for (const name of [...galSelected]) {
+    if (!validNames.has(name)) galSelected.delete(name);
+  }
+  updateGalBatchBar();
+  if (!galCurrentFiles.length) {
+    grid.innerHTML = `<div class="muted">${favOnlyFilter ? "No favorited images yet." : "No images found yet."}</div>`;
+    return;
+  }
+  grid.innerHTML = galCurrentFiles.map((f) => {
+    const sel = galSelected.has(f.name);
+    const enc = encodeURIComponent(f.name);
+    return `
+    <div class="gal-card ${sel ? "selected" : ""}" data-name="${enc}">
+      <input type="checkbox" class="gal-check" data-name="${enc}" ${sel ? "checked" : ""} title="Select image" />
+      <img src="/api/image/${enc}" onclick="openFromGallery(decodeURIComponent('${enc}'))" loading="lazy" />
       <div class="gal-meta">
-        <div class="gal-name" title="${f.name}">${f.name}</div>
+        <div class="gal-name" title="${f.name.replace(/"/g, "&quot;")}">${f.name}</div>
         <div class="insp-btn-row">
-          <button class="btn-mini ${f.favorite ? "purple" : ""}" onclick="toggleFav('${f.name}')" title="Pin as favorite">${f.favorite ? "★" : "☆"}</button>
-          <button class="btn-mini" onclick="restoreFromGallery('${f.name}')">Prompt</button>
-          <button class="btn-mini red" onclick="deleteFromGallery('${f.name}')">Del</button>
+          <button class="btn-mini ${f.favorite ? "purple" : ""}" onclick="toggleFav(decodeURIComponent('${enc}'))" title="Pin as favorite">${f.favorite ? "★" : "☆"}</button>
+          <button class="btn-mini" onclick="restoreFromGallery(decodeURIComponent('${enc}'))">Prompt</button>
+          <button class="btn-mini red" onclick="deleteFromGallery(decodeURIComponent('${enc}'))">Del</button>
         </div>
       </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
+  grid.querySelectorAll(".gal-check").forEach((chk) => {
+    chk.addEventListener("click", (e) => e.stopPropagation());
+    chk.addEventListener("change", () => {
+      const name = decodeURIComponent(chk.dataset.name);
+      if (chk.checked) galSelected.add(name);
+      else galSelected.delete(name);
+      const card = chk.closest(".gal-card");
+      if (card) card.classList.toggle("selected", chk.checked);
+      updateGalBatchBar();
+    });
+  });
 }
+
+$("btn-gal-sel-all").onclick = () => {
+  galCurrentFiles.forEach((f) => galSelected.add(f.name));
+  $("gallery-grid").querySelectorAll(".gal-card").forEach((c) => c.classList.add("selected"));
+  $("gallery-grid").querySelectorAll(".gal-check").forEach((chk) => { chk.checked = true; });
+  updateGalBatchBar();
+};
+$("btn-gal-sel-clear").onclick = () => {
+  galSelected.clear();
+  $("gallery-grid").querySelectorAll(".gal-card").forEach((c) => c.classList.remove("selected"));
+  $("gallery-grid").querySelectorAll(".gal-check").forEach((chk) => { chk.checked = false; });
+  updateGalBatchBar();
+};
+$("btn-gal-fav-sel").onclick = async () => {
+  const names = [...galSelected];
+  if (!names.length) return;
+  const res = await api("/api/gallery/batch_favorite", { method: "POST", body: JSON.stringify({ names }) });
+  if (res.ok) setStatus(`Favorited ${res.count} image(s)`);
+  loadGallery();
+};
+$("btn-gal-del-sel").onclick = async () => {
+  const names = [...galSelected];
+  if (!names.length) return;
+  if (!confirm(`Delete ${names.length} selected image(s)?`)) return;
+  const res = await api("/api/gallery/batch_delete", { method: "POST", body: JSON.stringify({ names }) });
+  galSelected.clear();
+  updateGalBatchBar();
+  if (res.ok) setStatus(`Deleted ${res.removed} image(s)`);
+  loadGallery();
+};
 window.toggleFav = async (name) => {
   await api("/api/favorites/toggle", { method: "POST", body: JSON.stringify({ name }) });
   loadGallery();
@@ -711,11 +797,14 @@ $("btn-backup-zip").onclick = async () => {
   if (res.ok) { setStatus(`Backup saved (${res.size_mb} MB)`); alert(`Backup created:\n${res.path}\n(${res.size_mb} MB)`); }
 };
 $("btn-save-settings").onclick = async () => {
+  const startEmpty = $("set-start-empty").checked;
+  state.startEmptyStage = startEmpty;
   await api("/api/config", {
     method: "POST",
     body: JSON.stringify({
       config: {
         captioner_engine: $("set-captioner").value,
+        start_empty_stage: startEmpty,
         keep_captioner_warm: $("set-warm").checked,
         auto_clean_drafts: $("set-clean-drafts").checked,
         comfy_port: Number($("set-port").value) || 8188,
@@ -729,9 +818,16 @@ $("btn-save-settings").onclick = async () => {
 
 // --- Live Polling Loop ---
 let lastShownFile = null;
+let initialPollDone = false;
 async function pollStatus() {
   try {
     const s = await api("/api/status");
+    if (!initialPollDone) {
+      initialPollDone = true;
+      if (state.startEmptyStage && s.gen?.last_file && !s.gen?.active) {
+        lastShownFile = s.gen.last_file;
+      }
+    }
     const online = s.comfy_online;
     $("status-dot").className = `dot ${online ? "online" : "offline"}`;
     $("status-text").textContent = online ? "ComfyUI Online" : "Offline";
@@ -1033,6 +1129,7 @@ $("btn-setup-go").onclick = async () => {
 };
 
 renderStyleChips();
-loadConfig();
-pollStatus();
-setInterval(pollStatus, 1800);
+loadConfig().finally(() => {
+  pollStatus();
+  setInterval(pollStatus, 1800);
+});
