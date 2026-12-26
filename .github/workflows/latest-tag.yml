@@ -1,0 +1,31 @@
+name: Latest tag
+
+# Keeps the git tag "latest" on the release that GitHub shows as Latest.
+# Drafts and pre-releases don't move it.
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: latest-tag
+
+jobs:
+  move:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          sha=$(gh api "repos/$GH_REPO/commits/tags/$tag" --jq .sha)
+          if gh api "repos/$GH_REPO/git/ref/tags/latest" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$sha" -F force=true --silent
+          else
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$sha" --silent
+          fi
+          echo "latest is now $tag ($sha)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

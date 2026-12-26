@@ -66,6 +66,25 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
+// Text from files and folders on this computer goes into the page as text, never as HTML.
+function esc(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// A value as an argument inside an onclick attribute.
+const arg = (value) => esc(JSON.stringify(value));
+
+// Asks the computer for a folder. Where no folder window can open, the path can be typed.
+async function askFolder(url) {
+  let res = await api(url, { method: "POST", body: "{}" });
+  if (!res.ok && res.can_type) {
+    const path = prompt(res.error);
+    res = path ? await api(url, { method: "POST", body: JSON.stringify({ path }) }) : { ok: false };
+  }
+  if (res.error) alert(res.error);
+  return res;
+}
+
 function setStatus(msg) {
   $("dock-status").textContent = msg;
 }
@@ -162,11 +181,11 @@ async function loadConfig() {
   const lm = data.local_models || {};
 
   const uSel = $("model-select");
-  uSel.innerHTML = (lm.diffusion_models || []).map((m) => `<option value="${m}">${m}</option>`).join("") || `<option value="">(None installed)</option>`;
+  uSel.innerHTML = (lm.diffusion_models || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("") || `<option value="">(None installed)</option>`;
   if (cfg.unet && lm.diffusion_models?.includes(cfg.unet)) uSel.value = cfg.unet;
 
   const cSel = $("clip-select");
-  cSel.innerHTML = (lm.text_encoders || []).map((m) => `<option value="${m}">${m}</option>`).join("") || `<option value="">(None installed)</option>`;
+  cSel.innerHTML = (lm.text_encoders || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("") || `<option value="">(None installed)</option>`;
   if (cfg.clip && lm.text_encoders?.includes(cfg.clip)) cSel.value = cfg.clip;
 
   refreshPresetDropdown();
@@ -267,7 +286,8 @@ $("btn-del-preset").onclick = async () => {
 // --- Backend Start / Stop ---
 $("btn-start").onclick = async () => {
   setStatus("Starting ComfyUI backend (~20s)...");
-  await api("/api/backend/start", { method: "POST", body: "{}" });
+  const res = await api("/api/backend/start", { method: "POST", body: "{}" });
+  if (!res.ok) alert(res.message);
 };
 $("btn-stop").onclick = async () => {
   await api("/api/backend/stop", { method: "POST", body: "{}" });
@@ -297,10 +317,10 @@ function renderRefs() {
   strip.innerHTML = state.refs.map((r, i) => `
     <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
       <div class="ref-thumb">
-        <img src="/api/ref/${encodeURIComponent(r.filename)}" alt="${r.name}" />
+        <img src="/api/ref/${encodeURIComponent(r.filename)}" alt="${esc(r.name)}" />
         <button onclick="removeRef(${i})" title="Remove">×</button>
       </div>
-      <span class="muted" style="font-size:9px;max-width:54px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${r.name}">${r.label || r.name}</span>
+      <span class="muted" style="font-size:9px;max-width:54px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.name)}">${esc(r.label || r.name)}</span>
     </div>
   `).join("");
 }
@@ -633,13 +653,13 @@ async function loadGallery() {
     return `
     <div class="gal-card ${sel ? "selected" : ""}" data-name="${enc}">
       <input type="checkbox" class="gal-check" data-name="${enc}" ${sel ? "checked" : ""} title="Select image" />
-      <img src="/api/image/${enc}" onclick="openFromGallery(decodeURIComponent('${enc}'))" loading="lazy" />
+      <img src="/api/image/${enc}" onclick="openFromGallery(${arg(f.name)})" loading="lazy" />
       <div class="gal-meta">
-        <div class="gal-name" title="${f.name.replace(/"/g, "&quot;")}">${f.name}</div>
+        <div class="gal-name" title="${esc(f.name)}">${esc(f.name)}</div>
         <div class="insp-btn-row">
-          <button class="btn-mini ${f.favorite ? "purple" : ""}" onclick="toggleFav(decodeURIComponent('${enc}'))" title="Pin as favorite">${f.favorite ? "★" : "☆"}</button>
-          <button class="btn-mini" onclick="restoreFromGallery(decodeURIComponent('${enc}'))">Prompt</button>
-          <button class="btn-mini red" onclick="deleteFromGallery(decodeURIComponent('${enc}'))">Del</button>
+          <button class="btn-mini ${f.favorite ? "purple" : ""}" onclick="toggleFav(${arg(f.name)})" title="Pin as favorite">${f.favorite ? "★" : "☆"}</button>
+          <button class="btn-mini" onclick="restoreFromGallery(${arg(f.name)})">Prompt</button>
+          <button class="btn-mini red" onclick="deleteFromGallery(${arg(f.name)})">Del</button>
         </div>
       </div>
     </div>
@@ -725,11 +745,13 @@ async function loadModels() {
     if (!items.length) continue;
     html += `<div class="model-cat">${titles[cat]}</div>`;
     items.forEach((it) => {
-      const badge = it.installed ? `<span class="badge-ok">✓ Installed (${it.installed_gb} GB)</span>` : (it.partial_gb ? `<span style="color:#fbbf24;font-size:11px;margin-left:8px;">⏸ ${it.partial_gb} GB partial</span>` : `<span class="muted small" style="margin-left:8px;">~${it.size_gb} GB</span>`);
-      const act = it.installed
-        ? `<button class="btn-mini red" onclick='deleteModel(${JSON.stringify(it.category)}, ${JSON.stringify(it.filename)})'>Delete</button>`
-        : `<button class="btn-mini purple" onclick='downloadModel(${JSON.stringify(it)})'>${it.partial_gb ? "Resume" : "Download"}</button>`;
-      html += `<div class="model-row"><div><div class="model-name">${it.name}${badge}</div><div class="model-desc">${it.description || ""}</div></div><div>${act}</div></div>`;
+      const badge = it.installed ? `<span class="badge-ok" title="${esc(it.in_place)}">✓ ${it.in_place ? "Used from this computer" : "Installed"} (${it.installed_gb} GB)</span>` : (it.partial_gb ? `<span style="color:#fbbf24;font-size:11px;margin-left:8px;">⏸ ${it.partial_gb} GB partial</span>` : `<span class="muted small" style="margin-left:8px;">~${it.size_gb} GB</span>`);
+      const act = it.in_place
+        ? `<button class="btn-mini" onclick='deleteModel(${arg(it.category)}, ${arg(it.filename)}, true)'>Stop using</button>`
+        : it.installed
+        ? `<button class="btn-mini red" onclick='deleteModel(${arg(it.category)}, ${arg(it.filename)})'>Delete</button>`
+        : `<button class="btn-mini purple" onclick='downloadModel(${arg(it)})'>${it.partial_gb ? "Resume" : "Download"}</button>`;
+      html += `<div class="model-row"><div><div class="model-name">${esc(it.name)}${badge}</div><div class="model-desc">${esc(it.description)}</div></div><div>${act}</div></div>`;
     });
   }
   list.innerHTML = html;
@@ -738,8 +760,8 @@ window.downloadModel = async (item) => {
   await api("/api/models/download", { method: "POST", body: JSON.stringify({ items: [item] }) });
   $("dl-bar").classList.remove("hidden");
 };
-window.deleteModel = async (category, filename) => {
-  if (!confirm(`Delete '${filename}'?`)) return;
+window.deleteModel = async (category, filename, inPlace) => {
+  if (!confirm(inPlace ? `Stop using '${filename}'? The file itself stays on this computer.` : `Delete '${filename}'?`)) return;
   await api("/api/models/delete", { method: "POST", body: JSON.stringify({ category, filename }) });
   loadModels(); loadConfig();
 };
@@ -772,14 +794,14 @@ $("btn-logs-folder").onclick = () => api("/api/open_folder", { method: "POST", b
 
 async function loadDiagnostics() {
   const d = await api("/api/diagnostics");
-  const lines = [`Root: ${d.root}`, `pyvenv.cfg portable: ${d.pyvenv_ok ? "OK ✓" : "Auto-fix on Start.bat"}`, ""];
+  const lines = [`Root: ${d.root}`, `Engine for this system (${d.system}): ${d.engine_ok ? "ready ✓" : "not installed yet"}`, `Engines on this drive: ${(d.engines || []).join(", ") || "none"}`, `Drive format: ${d.filesystem || "unknown"}`, ""];
   Object.entries(d.sizes_gb || {}).forEach(([k, v]) => lines.push(`${k.padEnd(10)} : ${v.toFixed(2)} GB`));
   $("diag-box").textContent = lines.join("\n");
 }
 $("btn-diag-refresh").onclick = loadDiagnostics;
 
 $("btn-pick-output").onclick = async () => {
-  const res = await api("/api/pick_output_dir", { method: "POST", body: "{}" });
+  const res = await askFolder("/api/pick_output_dir");
   if (res.ok) { $("set-output").value = res.output_dir; setStatus(`Output folder updated`); }
 };
 $("btn-clear-cache").onclick = async () => {
@@ -788,8 +810,8 @@ $("btn-clear-cache").onclick = async () => {
   if (res.ok) { setStatus("Cache cleared"); loadDiagnostics(); }
 };
 $("btn-mirror-usb").onclick = async () => {
-  const res = await api("/api/mirror", { method: "POST", body: "{}" });
-  if (res.ok) { setStatus(`Mirroring to ${res.target} in background...`); alert(`Incremental robocopy mirror started to:\n${res.target}`); }
+  const res = await askFolder("/api/mirror");
+  if (res.ok) setStatus(`Copying Lumira to ${res.target}...`);
 };
 $("btn-backup-zip").onclick = async () => {
   setStatus("Exporting portable backup .zip...");
@@ -819,6 +841,8 @@ $("btn-save-settings").onclick = async () => {
 // --- Live Polling Loop ---
 let lastShownFile = null;
 let initialPollDone = false;
+let copyShown = false;
+let lastDlError = null;
 async function pollStatus() {
   try {
     const s = await api("/api/status");
@@ -867,6 +891,17 @@ async function pollStatus() {
       }
     }
 
+    if (s.copy?.active) { copyShown = true; setStatus(s.copy.text); }
+    else if (copyShown) {
+      copyShown = false;
+      setStatus(s.copy.text);
+      if (s.copy.error) alert(s.copy.error);
+      loadModels(); loadConfig();
+    }
+
+    if (s.dl?.error && s.dl.error !== lastDlError) { $("dl-text").textContent = s.dl.text; setStatus(s.dl.text); }
+    lastDlError = s.dl?.error || null;
+
     if (s.dl?.active) {
       $("dl-bar").classList.remove("hidden");
       $("dl-fill").style.width = `${s.dl.progress}%`;
@@ -899,19 +934,19 @@ async function loadLibrary() {
   grid.innerHTML = libItemsCache.map((it) => {
     const thumb = it.refs?.[0] ? `/api/library_img/${it.category}/${encodeURIComponent(it.id)}/${encodeURIComponent(it.refs[0])}` : "";
     const sheetBtn = it.category === "characters"
-      ? `<button class="btn-mini" onclick='runSheet5(${JSON.stringify(it.category)}, ${JSON.stringify(it.id)})' title="Generate 5 consistent angles (front, 3/4 L/R, profile, full body)">5× Sheet</button>`
+      ? `<button class="btn-mini" onclick='runSheet5(${arg(it.category)}, ${arg(it.id)})' title="Generate 5 consistent angles (front, 3/4 L/R, profile, full body)">5× Sheet</button>`
       : "";
     return `
       <div class="gal-card">
-        ${thumb ? `<img src="${thumb}" alt="${it.name}" />` : ""}
+        ${thumb ? `<img src="${thumb}" alt="${esc(it.name)}" />` : ""}
         <div class="gal-meta">
-          <div style="font-size:12px;font-weight:700;">${icons[it.category] || "◆"} ${it.name}</div>
-          <div class="gal-name" title="${it.description || ""}">${it.description || "(no description)"}</div>
+          <div style="font-size:12px;font-weight:700;">${icons[it.category] || "◆"} ${esc(it.name)}</div>
+          <div class="gal-name" title="${esc(it.description)}">${esc(it.description || "(no description)")}</div>
           <div class="insp-btn-row" style="flex-wrap:wrap;">
-            <button class="btn-mini purple" onclick='useLibAsset(${JSON.stringify(it.category)}, ${JSON.stringify(it.id)})'>＋ Use</button>
-            <button class="btn-mini" onclick='editLibAsset(${JSON.stringify(it.category)}, ${JSON.stringify(it.id)})'>Edit</button>
+            <button class="btn-mini purple" onclick='useLibAsset(${arg(it.category)}, ${arg(it.id)})'>＋ Use</button>
+            <button class="btn-mini" onclick='editLibAsset(${arg(it.category)}, ${arg(it.id)})'>Edit</button>
             ${sheetBtn}
-            <button class="btn-mini red" onclick='delLibAsset(${JSON.stringify(it.category)}, ${JSON.stringify(it.id)})'>Del</button>
+            <button class="btn-mini red" onclick='delLibAsset(${arg(it.category)}, ${arg(it.id)})'>Del</button>
           </div>
         </div>
       </div>
@@ -1041,6 +1076,7 @@ $("btn-lib-confirm").onclick = async () => {
 let setupPlan = null;
 let setupMode = "recommended";
 let setupSelected = new Set();
+let engineSelected = new Set();
 
 async function openSetupModal() {
   $("setup-modal").classList.remove("hidden");
@@ -1049,11 +1085,11 @@ async function openSetupModal() {
   $("setup-items-list").innerHTML = `<div class="setup-loading"><div class="spinner"></div><div>Inspecting GPU, VRAM, RAM, free disk space &amp; installed models...</div></div>`;
   try {
     const res = await fetch("/api/setup/plan");
-    if (!res.ok) throw new Error(`HTTP ${res.status} — close old Lumira window and relaunch Start.bat`);
+    if (!res.ok) throw new Error(`HTTP ${res.status} — close this window and start Lumira again`);
     setupPlan = await res.json();
     const sys = setupPlan.system;
     $("setup-sys-info").textContent = `${sys.gpu_name} (${sys.vram_gb} GB VRAM)  •  ${sys.ram_gb} GB RAM  •  ${sys.free_disk_gb} GB free on drive`;
-    $("setup-tier-label").textContent = `Recommended tier: ${sys.tier_label}`;
+    $("setup-tier-label").textContent = sys.problem || `Recommended tier: ${sys.tier_label}`;
     setupMode = "recommended";
     setupSelected = new Set(setupPlan.items.filter((i) => i.recommended && !i.installed).map((i) => i.id));
     $("tab-setup-rec").classList.add("active");
@@ -1068,7 +1104,16 @@ async function openSetupModal() {
 function renderSetupItems() {
   if (!setupPlan) return;
   const list = setupMode === "recommended" ? setupPlan.items.filter((i) => i.recommended) : setupPlan.items;
-  $("setup-items-list").innerHTML = list.map((it) => {
+  const engines = Object.entries(setupPlan.engines);
+  const engineRows = engines.filter(([, e]) => e.this_system || setupMode === "custom").map(([key, e]) => `
+      <label class="setup-row ${e.installed ? "done" : ""}">
+        <input type="checkbox" data-engine="${key}" ${e.this_system || engineSelected.has(key) ? "checked" : ""} ${e.this_system || e.installed ? "disabled" : ""} />
+        <div class="setup-row-info">
+          <div class="setup-row-title">Engine for ${e.label} ${e.installed ? `<span class="badge-ok">✓ Installed</span>` : ""}</div>
+          <div class="setup-row-sub">${e.this_system ? "Python, ComfyUI and PyTorch, kept inside the Lumira folder." : `Add this to also use the same drive on ${e.label}.`}</div>
+        </div>
+      </label>`).join("");
+  $("setup-items-list").innerHTML = engineRows + list.map((it) => {
     const checked = setupSelected.has(it.id) ? "checked" : "";
     const disabled = it.installed ? "disabled" : "";
     const status = it.installed ? `<span class="badge-ok">✓ Already installed</span>` : `<span class="muted small">${it.size_gb} GB</span>`;
@@ -1096,10 +1141,22 @@ function updateSetupTotal() {
   const total = setupPlan.items
     .filter((i) => setupSelected.has(i.id) && !i.installed)
     .reduce((acc, i) => acc + Number(i.size_gb || 0), 0);
+  const extra = engineSelected.size || !setupPlan.engine_ready;
+  if (extra) {
+    $("setup-total-lbl").textContent = `Models: ${total.toFixed(2)} GB, plus the engine`;
+    $("btn-setup-go").textContent = "Set Up";
+    return;
+  }
   $("setup-total-lbl").textContent = total > 0 ? `Total to download: ${total.toFixed(2)} GB (installed items skipped)` : "Everything selected is already installed! ✓";
   $("btn-setup-go").textContent = total > 0 ? `Download Missing (${total.toFixed(1)} GB)` : "All Ready ✓";
 }
 
+$("setup-items-list").addEventListener("change", (e) => {
+  const key = e.target.dataset.engine;
+  if (!key) return;
+  e.target.checked ? engineSelected.add(key) : engineSelected.delete(key);
+  updateSetupTotal();
+});
 $("tab-setup-rec").onclick = () => {
   setupMode = "recommended";
   setupSelected = new Set(setupPlan.items.filter((i) => i.recommended && !i.installed).map((i) => i.id));
@@ -1119,8 +1176,11 @@ $("btn-setup-close").onclick = () => $("setup-modal").classList.add("hidden");
 $("btn-setup-cancel").onclick = () => $("setup-modal").classList.add("hidden");
 $("btn-setup-go").onclick = async () => {
   const ids = [...setupSelected];
-  if (!ids.length) { $("setup-modal").classList.add("hidden"); return; }
-  const res = await api("/api/setup/run", { method: "POST", body: JSON.stringify({ ids }) });
+  const engines = [...engineSelected];
+  if (!ids.length && !engines.length && setupPlan.engine_ready) { $("setup-modal").classList.add("hidden"); return; }
+  const res = await api("/api/setup/run", { method: "POST", body: JSON.stringify({ ids, engines }) });
+  engineSelected.clear();
+  if (!res.ok) alert(res.message);
   $("setup-modal").classList.add("hidden");
   if (res.nothing_to_do) { setStatus(res.message); return; }
   document.querySelector('.rail-btn[data-view="models"]').click();
@@ -1128,8 +1188,84 @@ $("btn-setup-go").onclick = async () => {
   setStatus(`Downloading ${res.count} missing item(s)...`);
 };
 
+// --- Models already on this computer ---
+let scanSelected = new Set();
+let scanTimer = null;
+
+async function openScan() {
+  $("setup-modal").classList.add("hidden");
+  $("scan-modal").classList.remove("hidden");
+  const s = await api("/api/scan");
+  if (!s.active && !s.done) await startScan();
+  else pollScan();
+}
+async function startScan() {
+  scanSelected = new Set();
+  await api("/api/scan/start", { method: "POST", body: "{}" });
+  pollScan();
+}
+async function pollScan() {
+  clearTimeout(scanTimer);
+  const s = await api("/api/scan");
+  $("scan-status").textContent = s.text;
+  $("scan-folders").textContent = s.folders.length ? `Also searching: ${s.folders.join(", ")}` : "";
+  $("btn-scan-start").disabled = s.active;
+  if (s.active) {
+    $("scan-list").innerHTML = `<div class="setup-loading"><div class="spinner"></div><div>Searching. Large files are checked in full, so this can take a few minutes.</div></div>`;
+    scanTimer = setTimeout(pollScan, 700);
+    return;
+  }
+  s.results.filter((r) => !r.installed).forEach((r) => scanSelected.add(r.id));
+  renderScan(s.results);
+}
+function renderScan(results) {
+  $("scan-list").innerHTML = results.map((r) => `
+    <label class="setup-row ${r.installed ? "done" : ""}">
+      <input type="checkbox" data-id="${esc(r.id)}" ${scanSelected.has(r.id) ? "checked" : ""} ${r.installed ? "disabled" : ""} />
+      <div class="setup-row-info">
+        <div class="setup-row-title">${esc(r.name)} ${r.installed ? `<span class="badge-ok">✓ Already in Lumira</span>` : `<span class="muted small">${(r.size_bytes / 1024 ** 3).toFixed(2)} GB</span>`}</div>
+        <div class="setup-row-sub">${esc(r.source)}: ${esc(r.path)}</div>
+      </div>
+    </label>`).join("");
+  const refresh = () => {
+    const picked = results.filter((r) => scanSelected.has(r.id));
+    $("btn-scan-copy").disabled = !picked.length;
+    $("btn-scan-use").disabled = !picked.some((r) => r.can_use_in_place);
+  };
+  $("scan-list").querySelectorAll("input").forEach((box) => {
+    box.onchange = () => { box.checked ? scanSelected.add(box.dataset.id) : scanSelected.delete(box.dataset.id); refresh(); };
+  });
+  refresh();
+}
+$("btn-scan").onclick = openScan;
+$("btn-setup-scan").onclick = openScan;
+$("btn-scan-start").onclick = startScan;
+$("btn-scan-close").onclick = () => { api("/api/scan/stop", { method: "POST", body: "{}" }); $("scan-modal").classList.add("hidden"); };
+$("btn-scan-folder").onclick = async () => {
+  const res = await askFolder("/api/scan/folder");
+  if (res.ok) startScan();
+};
+$("btn-scan-copy").onclick = async () => {
+  const res = await api("/api/scan/copy", { method: "POST", body: JSON.stringify({ ids: [...scanSelected] }) });
+  if (!res.ok) { alert(res.message); return; }
+  $("scan-modal").classList.add("hidden");
+  copyShown = true;  // a small copy can be done before the next status check
+  setStatus("Copying models to Lumira...");
+};
+$("btn-scan-use").onclick = async () => {
+  const res = await api("/api/scan/use", { method: "POST", body: JSON.stringify({ ids: [...scanSelected] }) });
+  $("scan-modal").classList.add("hidden");
+  setStatus(`Using ${res.count} model(s) from this computer`);
+  loadModels(); loadConfig();
+};
+
+// Closing the window stops Lumira, so the drive can be ejected. A reload cancels it.
+window.addEventListener("pagehide", () => navigator.sendBeacon("/api/closing"));
+
 renderStyleChips();
 loadConfig().finally(() => {
+  // A fresh copy, or a computer whose engine is not on this drive yet, starts at Setup.
+  api("/api/status").then((s) => { if (!s.engine_ready && !s.dl.active) openSetupModal(); }).catch(() => {});
   pollStatus();
   setInterval(pollStatus, 1800);
 });

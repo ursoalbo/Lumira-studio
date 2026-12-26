@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-6366f1?style=flat-square" />
-  <img alt="GPU" src="https://img.shields.io/badge/GPU-NVIDIA%20CUDA-34d399?style=flat-square" />
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6366f1?style=flat-square" />
+  <img alt="GPU" src="https://img.shields.io/badge/GPU-NVIDIA%20%7C%20Apple%20Silicon-34d399?style=flat-square" />
   <img alt="Portable" src="https://img.shields.io/badge/portable-USB%20%2F%20External%20Drive-8b5cf6?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square" />
 </p>
@@ -30,7 +30,7 @@ Most local AI image tools require hours of setup, command-line tricks, and messy
 
 - Copy it to an **external SSD or USB drive**.
 - Take it to **another PC**.
-- Double-click **`Start.bat`** and start creating!
+- Double-click **Lumira** and start creating. The same drive works on **Windows, Linux and macOS**.
 
 <p align="center">
   <img src="docs/features_overview.jpg" alt="Everything Inside Lumira Studio" width="100%" />
@@ -41,23 +41,40 @@ Most local AI image tools require hours of setup, command-line tricks, and messy
 ## How It Works (3 Easy Steps)
 
 <p align="center">
-  <img src="docs/how_it_works.jpg" alt="How Lumira Works in 3 Easy Steps" width="100%" />
+  <img src="docs/portable/demo.gif" alt="Lumira running from a USB drive: setup, finding a model on the computer, copying it, and making an image" width="100%" />
 </p>
 
-### 1. Download & Run `Install.bat` *(one time only)*
-1. Click the green **Code → Download ZIP** button at the top of this page (or `git clone https://github.com/ursoalbo/Lumira-studio.git`).
-2. Extract it anywhere you like (for example `D:\Lumira`).
-3. Double-click **`Install.bat`**.  
-   It automatically sets up a self-contained **Python + ComfyUI + PyTorch CUDA** engine strictly inside `Lumira\engine\` — nothing is installed into your Windows system folder.
+### 1. Download one file
+Get the file for your system from the [Releases page](https://github.com/ursoalbo/Lumira-studio/releases), put it on your USB stick or in any folder, and open it. The guide for your system shows every step, with pictures.
+
+| System | File | Guide |
+| :--- | :--- | :--- |
+| **Windows** | `Lumira-…-windows-x64.exe` | **[Windows guide](docs/WINDOWS.md)** |
+| **Linux** | `Lumira-…-linux-x64.AppImage` or `.run` | **[Linux guide](docs/LINUX.md)** |
+| **macOS** *(experimental)* | `Lumira-…-macos-arm64.zip` | **[macOS guide](docs/MACOS.md)** |
+
+Lumira makes a `Lumira` folder next to that file and keeps everything in it, including its own Python. You don't need Python, Git or admin rights, and nothing is installed on the computer. The only things that must already be there are the graphics driver and a web browser.
 
 ### 2. Click `⚡ Setup`
-When Lumira opens, click the glowing **`⚡ Setup`** button in the top bar.
+Setup opens by itself the first time. Later, it's the glowing **`⚡ Setup`** button in the top bar.
+- It installs the engine (**Python + ComfyUI + PyTorch**) into the Lumira folder.
+- **🔎 Find on This Computer** looks for models that ComfyUI, Stability Matrix, LM Studio, Hugging Face and other apps already downloaded, so you don't download them again.
 - Lumira automatically checks your **GPU**, **VRAM**, **RAM**, and **free disk space**.
 - Pick **★ Recommended for This PC** (or **⚙ Custom Install** to choose your own models).
 - Anything already downloaded is **skipped automatically**.
 
 ### 3. Create!
 Type what you imagine, pick a ratio (**`1:1`**, **`3:4`**, **`4:3`**, **`9:16`**, **`16:9`**) and resolution (**`512`** up to **`2048 · 2K`**), and hit **`Generate`**.
+
+### One stick for every computer
+
+![One stick, three systems](docs/portable/one-stick.png)
+
+1. Format the stick as **exFAT**. FAT32 can't hold the main models, and Windows and macOS don't both write to NTFS or ext4.
+2. Put the Windows, Linux and macOS files on it, side by side. They share one `Lumira` folder.
+3. In **`⚡ Setup → ⚙ Custom Install`**, tick the engines for the other systems. Any computer can prepare them for the rest.
+
+Models, images, your library and settings are shared. Paths that only make sense on one computer are remembered for that computer only.
 
 ---
 
@@ -81,11 +98,11 @@ Type what you imagine, pick a ratio (**`1:1`**, **`3:4`**, **`4:3`**, **`9:16`**
 
 | Component | Minimum | Recommended |
 | :--- | :--- | :--- |
-| **OS** | Windows 10 (64-bit) | Windows 10 / 11 (64-bit) |
-| **GPU** | NVIDIA GPU with 8 GB VRAM | NVIDIA RTX 3060 12 GB or better |
+| **OS** | Windows 10 (64-bit), Linux with glibc 2.28+ (64-bit), or macOS 14 | Windows 11, a recent Linux, or the latest macOS |
+| **GPU** | NVIDIA GTX 16 / RTX with 8 GB VRAM and driver 580+, or Apple M1 *(experimental)* | NVIDIA RTX 3060 12 GB or better |
 | **RAM** | 16 GB | 32–64 GB |
-| **Disk Space** | ~20 GB free | ~35 GB free (SSD recommended) |
-| **Other** | [Git for Windows](https://git-scm.com/download/win) *(for `Install.bat`)* | Up-to-date NVIDIA Game Ready / Studio driver |
+| **Disk Space** | ~20 GB free | ~40 GB free (SSD recommended) |
+| **USB stick** | exFAT | A USB 3 SSD: loading models from a slow stick takes minutes |
 
 > **Tip:** Lumira uses your PC's own GPU memory efficiently (DynamicVRAM), so a **12 GB RTX 3060** runs the full **BF16** model cleanly (~30 seconds per `1024×1024` image in **Fast 8s** mode).
 
@@ -97,12 +114,11 @@ Everything stays neatly inside **one folder**:
 
 ```text
 Lumira/
-├── Install.bat             # One-time engine bootstrapper (for fresh downloads)
-├── Start.bat               # Double-click launcher (auto-updates paths on any drive)
 ├── app/                    # Lightweight web UI, local server & Model Manager
-├── engine/                 # Bundled Python 3.13 + ComfyUI + PyTorch CUDA
+├── engine/                 # ComfyUI, plus Python 3.13 + PyTorch for each system you use
 ├── models/                 # Diffusion models, encoders, VAE, LoRAs, JoyCaption, upscaler
 ├── library/                # Your saved Characters, Clothing, Items & Environments
+├── settings/               # Your settings and presets
 ├── cache/                  # Isolated caches (zero-trace on other PCs)
 ├── output/                 # Your generated images
 ├── backups/                # Optional .zip snapshots of your Library & settings
@@ -117,15 +133,19 @@ Lumira/
 No. After the one-time download, everything runs **100% offline** on your own computer.
 
 **Can I move it to an external hard drive?**  
-Yes! Copy the whole `Lumira` folder to any drive letter (`E:\`, `F:\`, etc.) and double-click `Start.bat`. Lumira automatically adjusts its internal paths on launch.
+Yes! Use **Mirror to USB** in Settings, or copy the `Lumira` folder and the file you open it with. It works from any path or drive letter.
 
 **How do I close it cleanly?**  
-Click **`⏻ Quit`** in the top-right bar — it stops ComfyUI, cleans up temporary reference files, and frees all GPU memory.
+Click **`⏻ Quit`** in the top-right bar — it stops ComfyUI, cleans up temporary reference files, and frees all GPU memory. Closing the window does the same a few seconds later, once any running image, download or copy is done. Then you can eject the stick.
 
 **Can I verify my installation?**  
-```powershell
-engine\python\python.exe app\qa_check.py
-```
+Open **Settings → Diagnostics**. If something fails, the details are in `Lumira/logs/`.
+
+**I already use the older version with `Install.bat`. Do I have to start over?**  
+No. Put the new file inside your existing `Lumira` folder and open it. Your models, library and settings stay. `Start.bat` also keeps working.
+
+**How do I build it myself?**  
+`python packaging/build.py` on the system you want to build for. It needs Python 3.10+ and Rust.
 
 ---
 
