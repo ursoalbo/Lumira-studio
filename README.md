@@ -89,6 +89,8 @@ Models, images, your library and settings are shared. Paths that only make sense
 | **✨ Offline Prompt Enhancer** | Turns a short idea like *"knight in the rain"* into a rich, photorealistic prompt instantly — no internet or external API needed. |
 | **⇄ Before / After Wipe Slider** | Drag a divider right over the preview to compare your reference image and generated result. |
 | **🖌 Mask Brush & ↑ Upscale 2×** | Paint a mask over any area to edit, or upscale any image **2×** with **RealESRGAN**. |
+| **↻ Variation & ✕ Clear** | Make a new image from your current prompt with a new random seed, or clear the stage. Clearing keeps the saved image. |
+| **☑ Gallery Multi-Select** | Tick several images in the Gallery to favorite or delete them together. |
 | **📂 Drag & Drop Prompt Recall** | Drop a Lumira PNG back onto the window to instantly restore its exact prompt, seed, steps, and CFG. |
 | **💾 Truly Portable** | All models, caches, settings, and your Asset Library live inside one folder. Hit **Mirror to USB** or **Export Backup .zip** in Settings anytime. |
 
@@ -137,6 +139,12 @@ Yes! Use **Mirror to USB** in Settings, or copy the `Lumira` folder and the file
 
 **How do I close it cleanly?**  
 Click **`⏻ Quit`** in the top-right bar — it stops ComfyUI, cleans up temporary reference files, and frees all GPU memory. Closing the window does the same a few seconds later, once any running image, download or copy is done. Then you can eject the stick.
+
+**Can I pause a download and continue later?**  
+Yes. Click **Pause**, and start the download again when you want to continue. Diffusion models, encoders, LoRAs and the upscaler continue where they stopped. The image-to-prompt models (JoyCaption and Florence-2) come as several files: finished files are kept, and a file that was only half done starts again.
+
+**Can Lumira open without showing my last image?**  
+Yes. Turn on **Always start with an empty stage** in Settings and click **Save Settings**. Your images stay in the Gallery.
 
 **Can I verify my installation?**  
 Open **Settings → Diagnostics**. If something fails, the details are in `Lumira/logs/`.

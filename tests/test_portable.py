@@ -2,6 +2,7 @@
 Run with: python -m unittest discover tests
 Standard library only. Every folder has a space, an apostrophe and Greek letters in its name.
 """
+import atexit
 import hashlib
 import json
 import os
@@ -22,6 +23,12 @@ sys.path.insert(0, str(REPO / "app"))
 import engine_setup  # noqa: E402
 import model_scan  # noqa: E402
 import platform_support as plat  # noqa: E402
+
+# web_server makes Lumira's folders as soon as it is imported. They must not land in this repo.
+_IMPORT_ROOT = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, _IMPORT_ROOT, ignore_errors=True)
+with mock.patch.dict(os.environ, {"LUMIRA_ROOT": _IMPORT_ROOT}):
+    import web_server  # noqa: E402
 
 
 class TempCase(unittest.TestCase):
@@ -87,6 +94,42 @@ class ScanTests(TempCase):
         jobs = model_scan.copy_jobs(found[0], self.tmp / "models")
         self.assertEqual(len(jobs), 3)
         self.assertTrue(all(src.is_file() for src, _ in jobs))
+
+
+class CaptionDownloadTests(TempCase):
+    """The folder layout is the one huggingface_hub makes when symlinks are off."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(web_server, "CAPTION_CACHE", self.tmp)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.repo = web_server.hf_repo_dir("org/cap")
+
+    def test_progress_counts_finished_and_unfinished_files(self):
+        self.assertEqual(web_server.downloaded_bytes(self.repo), 0)
+        done = self.put("hub/models--org--cap/snapshots/abc/config.json", b"12345")
+        part = self.put("hub/models--org--cap/blobs/aa.bb.incomplete", b"123")
+        self.assertEqual(web_server.downloaded_bytes(self.repo), 8)
+        web_server.drop_unfinished(self.repo)
+        self.assertFalse(part.exists())
+        self.assertTrue(done.exists())
+        self.assertEqual(web_server.downloaded_bytes(self.repo), 5)
+
+    def test_a_model_in_parts_is_installed_only_with_all_of_them(self):
+        snap = "hub/models--org--cap/snapshots/abc"
+        self.put("hub/models--org--cap/refs/main", b"abc")
+        self.put("hub/models--org--cap/snapshots/old/model.safetensors.index.json", b'{"weight_map": {"a": "gone.safetensors"}}')
+        index = {"weight_map": {"a": "m-1.safetensors", "b": "m-2.safetensors"}}
+        self.put(f"{snap}/model.safetensors.index.json", json.dumps(index).encode())
+        big = b"x" * (11 * 1024 * 1024)
+        self.put(f"{snap}/m-1.safetensors", big)
+        installed = web_server.StudioState.is_hf_repo_installed
+        self.assertFalse(installed(None, "org/cap"))
+        self.put(f"{snap}/m-2.safetensors", big)
+        self.assertTrue(installed(None, "org/cap"))
+        self.put(f"{snap}/model.safetensors.index.json", b"[]")
+        self.assertFalse(installed(None, "org/cap"))
 
 
 class UpdateTests(TempCase):
@@ -246,12 +289,20 @@ class ServerTests(TempCase):
         for name in ("../../secret.txt", "..\\..\\secret.txt", str(self.secret)):
             with self.subTest(name):
                 self.call("/api/delete_image", {"name": name})
+                self.assertEqual(json.loads(self.call("/api/gallery/batch_delete", {"names": [name]})[1])["removed"], 0)
                 self.call("/api/models/delete", {"category": "unet", "filename": name})
                 self.call("/api/models/delete", {"category": "../..", "filename": "secret.txt"})
                 self.call("/api/library/delete", {"category": "..", "id": name})
                 self.assertEqual(self.secret.read_bytes(), b"do not touch")
         self.assertEqual(self.call("/api/models/download", {"items": [
             {"category": "unet", "filename": "../../x.safetensors", "url": "https://example.com/x"}]})[0], 400)
+
+        # Deleting several images skips names that are not plain and still deletes the rest.
+        for name in ("a..b.png", "keep.png"):
+            (self.root / "output" / name).write_bytes(b"image")
+        status, reply = self.call("/api/gallery/batch_delete", {"names": ["", None, "C:keep.png", "gone.png", "a..b.png"]})
+        self.assertEqual((status, json.loads(reply)["removed"]), (200, 1))
+        self.assertEqual([p.name for p in (self.root / "output").iterdir()], ["keep.png"])
 
         # A model used from this computer is only forgotten, never deleted.
         self.call("/api/models/delete", {"category": "unet", "filename": "model1.safetensors"})

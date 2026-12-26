@@ -131,9 +131,9 @@
       "id": "florence-2-large",
       "name": "Florence-2-large (Lighter Option)",
       "filename": "microsoft/Florence-2-large",
-      "size_gb": 1.54,
+      "size_gb": 2.9,
       "category": "captioners",
-      "description": "Smaller offline captioner option (~1.5 GB). Good detail with very fast download.",
+      "description": "Smaller offline captioner option (~2.9 GB). Good detail with a faster download.",
       "url": "https://huggingface.co/microsoft/Florence-2-large"
     }
   ],

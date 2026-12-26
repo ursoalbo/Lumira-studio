@@ -24,7 +24,7 @@ You don't need Python, Git or admin rights. AMD and Intel cards, and GTX 10 and 
 ![Setup on Windows](portable/windows-setup.png)
 
 5. Click **🔎 Find on This Computer** if you already use ComfyUI, Stability Matrix, LM Studio or a similar app. Models you already have don't need downloading again.
-6. Click **Set Up**. It installs the engine first, then downloads the models. You can pause and continue later.
+6. Click **Set Up**. It installs the engine first, then downloads the models. You can pause and continue later. The image-to-prompt model comes as several files, and a file that was only half done when you paused starts again.
 7. Type a prompt and click **Generate**. The first image takes longer, because the models have to load from the drive.
 
 ## I already use Lumira with Install.bat
@@ -32,6 +32,15 @@ You don't need Python, Git or admin rights. AMD and Intel cards, and GTX 10 and 
 Put the new `.exe` inside your existing `Lumira` folder, next to `Start.bat`, and open it. Your models, library, settings and engine are used as they are. `Install.bat` and `Start.bat` still work. If you got Lumira with `git clone`, run `git pull` first: Lumira never overwrites the app in a Git folder.
 
 If you add an engine for Linux or macOS later, Lumira installs its new Windows engine at the same time.
+
+## Work with your images
+
+- **↻ Variation** makes a new image from your current prompt and settings, with a new random seed.
+- **✕ Clear** empties the stage. The saved image stays in the Gallery.
+- **Gallery:** tick several images, then click **★ Favorite Selected** or **🗑 Delete Selected**. Deleting removes the files from your output folder, and you can't undo it.
+- **Settings → Always start with an empty stage** hides your last image when Lumira opens. Click **Save Settings** after ticking it.
+
+![Two images selected in the Gallery](portable/gallery.png)
 
 ## Where things are
 

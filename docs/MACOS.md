@@ -27,7 +27,7 @@ You don't need Python, Git, Homebrew or Xcode.
 ![Setup on macOS](portable/macos-setup.png)
 
 6. Click **🔎 Find on This Computer** if you already use ComfyUI, Stability Matrix, LM Studio or a similar app. macOS may ask whether Lumira can look in some folders.
-7. Click **Set Up**. It installs the engine first, then downloads the models. You can pause and continue later.
+7. Click **Set Up**. It installs the engine first, then downloads the models. You can pause and continue later. The image-to-prompt model comes as several files, and a file that was only half done when you paused starts again.
 
 Lumira opens in its own window if Chrome, Edge, Brave or Chromium is installed. Otherwise it opens as a tab in Safari.
 
@@ -37,6 +37,15 @@ Lumira opens in its own window if Chrome, Edge, Brave or Chromium is installed. 
 - For reading images it picks Florence-2 instead of JoyCaption.
 - Expect it to be much slower than an NVIDIA card.
 - Lumira has no Dock icon. Close it with **⏻ Quit** in its window.
+
+## Work with your images
+
+- **↻ Variation** makes a new image from your current prompt and settings, with a new random seed.
+- **✕ Clear** empties the stage. The saved image stays in the Gallery.
+- **Gallery:** tick several images, then click **★ Favorite Selected** or **🗑 Delete Selected**. Deleting removes the files from your output folder, and you can't undo it.
+- **Settings → Always start with an empty stage** hides your last image when Lumira opens. Click **Save Settings** after ticking it.
+
+![Two images selected in the Gallery](portable/gallery.png)
 
 ## Where things are
 

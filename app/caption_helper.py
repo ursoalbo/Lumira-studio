@@ -2,7 +2,7 @@ r"""
 Standalone offline image-to-prompt helper for Lumira.
 Supports:
   - joycaption (default): heavlav/llama-joycaption-beta-one-hf-llava-4bit (~5.5 GB, uncensored)
-  - florence:             microsoft/Florence-2-large (~1.5 GB, lighter fallback)
+  - florence:             microsoft/Florence-2-large (~2.9 GB, lighter fallback)
 
 Supports both one-shot mode (--image) and persistent warm mode (--serve)
 where JSON commands {"image": "..."} are read from stdin and RESULT: lines written to stdout.
