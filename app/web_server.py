@@ -183,6 +183,39 @@ def inside(base: Path, *names) -> Path | None:
     return base.joinpath(*clean) if all(clean) else None
 
 
+def hf_repo_dir(repo_id: str) -> Path:
+    """Where huggingface_hub keeps this model inside the Lumira folder."""
+    return CAPTION_CACHE / "hub" / ("models--" + repo_id.replace("/", "--"))
+
+
+def downloaded_bytes(repo: Path) -> int:
+    """
+    Bytes of this model on the drive so far. A file starts in blobs/ and moves to snapshots/ when it is
+    done, so both count, and a file may move away between listing it and reading its size.
+    """
+    total = 0
+    for base, _, files in os.walk(repo):
+        for name in files:
+            path = os.path.join(base, name)
+            try:
+                if not os.path.islink(path):
+                    total += os.stat(path).st_size
+            except OSError:
+                pass
+    return total
+
+
+def drop_unfinished(repo: Path):
+    """huggingface_hub never continues an unfinished file; left alone, it would fill up the drive."""
+    for part in repo.glob("blobs/*.incomplete"):
+        for _ in range(10):
+            try:
+                part.unlink(missing_ok=True)
+                break
+            except OSError:
+                time.sleep(0.3)  # Windows can hold on to a file for a moment after its program ended
+
+
 def free_port(start: int) -> int:
     """First free port, so Lumira never talks to another ComfyUI already running here."""
     for port in range(start, start + 100):
@@ -798,13 +831,19 @@ class StudioState:
         return True, "Started"
 
     def is_hf_repo_installed(self, repo_id: str, min_mb: int = 200) -> bool:
-        folder_name = "models--" + repo_id.replace("/", "--")
-        repo_dir = CAPTION_CACHE / "hub" / folder_name
-        if not repo_dir.exists():
-            return False
-        snaps = repo_dir / "snapshots"
+        snaps = hf_repo_dir(repo_id) / "snapshots"
         if not snaps.exists():
             return False
+        # A model in several parts lists them in an index. Without all of them it is not finished.
+        # An older version of the model may lie next to the current one, and does not matter here.
+        current = model_scan.repo_snapshot(hf_repo_dir(repo_id))
+        for index in current.glob("*.safetensors.index.json") if current else ():
+            try:
+                parts = set(load_json(index, {})["weight_map"].values())
+            except (KeyError, TypeError, AttributeError):
+                return False
+            if not all((current / part).exists() for part in parts):
+                return False
         # Check safetensors files (follow symlinks / hardlinks / regular files)
         for sf in snaps.rglob("*.safetensors"):
             try:
@@ -879,13 +918,16 @@ class StudioState:
                     self.dl["item_id"] = it.get("id", it["filename"])
                     if it.get("category") == "captioners":
                         repo_id = it["filename"]
-                        total_bytes_est = float(it.get("size_gb") or 5.5) * (1024**3)
+                        size_gb = float(it.get("size_gb") or 5.5)
                         hub_dir = CAPTION_CACHE / "hub"
                         hub_dir.mkdir(parents=True, exist_ok=True)
-                        blobs_dir = hub_dir / "blobs"
-                        base_bytes = sum(p.stat().st_size for p in blobs_dir.rglob("*") if p.is_file()) if blobs_dir.exists() else 0
-                        self.dl["text"] = f"[{idx}/{len(items)}] Downloading {it['name']} (~{it.get('size_gb', '?')} GB)..."
-                        self.dl["progress"] = 2
+                        repo = hf_repo_dir(repo_id)
+                        # Reading an image downloads a missing model by itself. Those files are still in use.
+                        if not self.extract["active"]:
+                            drop_unfinished(repo)
+                        base_bytes = downloaded_bytes(repo)
+                        self.dl["text"] = f"[{idx}/{len(items)}] Downloading {it['name']} (~{size_gb} GB)..."
+                        self.dl["progress"] = round(min(99.0, base_bytes / (size_gb * 1024**3) * 100.0), 1)
                         env = plat.portable_env(ROOT_DIR)
                         code = "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], cache_dir=sys.argv[2])"
                         proc = plat.popen_group([COMFY_PY, "-s", "-c", code, repo_id, hub_dir], env=env, stdin=subprocess.DEVNULL,
@@ -894,14 +936,15 @@ class StudioState:
                         while proc.poll() is None:
                             if self.pause_dl.wait(1.0):
                                 plat.stop_process(proc)
-                                self.dl["text"] = "Paused (partial download kept in cache)"
+                                if not self.extract["active"]:
+                                    drop_unfinished(repo)
+                                self.dl["text"] = "Paused (finished files kept)"
                                 return
-                            cur_bytes = sum(p.stat().st_size for p in blobs_dir.rglob("*") if p.is_file()) if blobs_dir.exists() else base_bytes
-                            got = max(0, cur_bytes - base_bytes)
-                            pct = min(98.0, (got / max(1.0, total_bytes_est)) * 100.0)
-                            spd = got / max(0.001, time.perf_counter() - t0) / (1024 * 1024)
+                            have = downloaded_bytes(repo)
+                            pct = min(99.0, have / (size_gb * 1024**3) * 100.0)
+                            spd = max(0, have - base_bytes) / (time.perf_counter() - t0) / (1024 * 1024)
                             self.dl["progress"] = round(pct, 1)
-                            self.dl["text"] = f"[{idx}/{len(items)}] {it['name']} • {got/(1024**3):.2f}/{it.get('size_gb','?')} GB ({pct:.1f}%) • {spd:.1f} MB/s"
+                            self.dl["text"] = f"[{idx}/{len(items)}] {it['name']} • {have/(1024**3):.2f}/{size_gb} GB ({pct:.1f}%) • {spd:.1f} MB/s"
                         if proc.returncode != 0:
                             raise RuntimeError(self._caption_error(500) or "Download failed")
                         self.dl["progress"] = round((idx / len(items)) * 100.0, 1)
@@ -1359,9 +1402,8 @@ class Handler(BaseHTTPRequestHandler):
             names = body.get("names") or []
             removed = 0
             for n in names:
-                fn = str(n).replace("..", "").replace("/", "").replace("\\", "")
-                fp = STATE.output_dir / fn
-                if fp.exists():
+                fp = inside(STATE.output_dir, n)
+                if fp and fp.is_file():
                     fp.unlink(missing_ok=True)
                     removed += 1
             return self._send_json({"ok": True, "removed": removed})

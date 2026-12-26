@@ -39,7 +39,7 @@ It's the same app in both.
 ![Setup on Linux](portable/setup.png)
 
 5. Click **🔎 Find on This Computer** if you already use ComfyUI, Stability Matrix, LM Studio or a similar app. Models you already have don't need downloading again.
-6. Click **Set Up** or **Download Missing**. The engine is installed first, then the models. You can pause and continue later.
+6. Click **Set Up** or **Download Missing**. The engine is installed first, then the models. You can pause and continue later. The image-to-prompt model comes as several files, and a file that was only half done when you paused starts again.
 7. Type a prompt and click **Generate**. The first image takes longer, because the models have to load from the drive.
 
 Lumira opens in its own window if Chromium, Chrome, Edge or Brave is installed. Otherwise it opens as a tab in your browser.
@@ -51,6 +51,15 @@ Lumira opens in its own window if Chromium, Chrome, Edge or Brave is installed. 
 ./Lumira-*.run --extract               # only unpack, don't start
 ./Lumira-*.run --help
 ```
+
+## Work with your images
+
+- **↻ Variation** makes a new image from your current prompt and settings, with a new random seed.
+- **✕ Clear** empties the stage. The saved image stays in the Gallery.
+- **Gallery:** tick several images, then click **★ Favorite Selected** or **🗑 Delete Selected**. Deleting removes the files from your output folder, and you can't undo it.
+- **Settings → Always start with an empty stage** hides your last image when Lumira opens. Click **Save Settings** after ticking it.
+
+![Two images selected in the Gallery](portable/gallery.png)
 
 ## Where things are
 

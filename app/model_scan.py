@@ -219,7 +219,7 @@ def _entry(it: dict, path: Path, label: str, repo: bool = False) -> dict:
             "size_bytes": size, "path": str(path), "source": label, "repo": repo}
 
 
-def _repo_snapshot(repo: Path) -> Path | None:
+def repo_snapshot(repo: Path) -> Path | None:
     try:
         rev = (repo / "refs" / "main").read_text().strip()
     except OSError:
@@ -229,7 +229,7 @@ def _repo_snapshot(repo: Path) -> Path | None:
 
 
 def _repo_complete(repo: Path) -> bool:
-    snap = _repo_snapshot(repo)
+    snap = repo_snapshot(repo)
     if snap is None or not (snap / "config.json").exists():
         return False
     if any(repo.glob("blobs/*.incomplete")):
@@ -239,7 +239,7 @@ def _repo_complete(repo: Path) -> bool:
 
 
 def repo_size(repo: Path) -> int:
-    snap = _repo_snapshot(repo)
+    snap = repo_snapshot(repo)
     return sum(p.stat().st_size for p in snap.rglob("*") if p.is_file()) if snap else 0
 
 
@@ -249,7 +249,7 @@ def copy_jobs(entry: dict, models_dir: Path) -> list[tuple[Path, Path]]:
     if not entry.get("repo"):
         return [(src, models_dir / entry["category"] / entry["filename"])]
     dest = models_dir / "captioners" / "hub" / src.name
-    snap = _repo_snapshot(src)
+    snap = repo_snapshot(src)
     if snap is None:
         return []
     jobs = [(p, dest / "snapshots" / snap.name / p.relative_to(snap)) for p in snap.rglob("*") if p.is_file()]
