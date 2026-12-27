@@ -1822,16 +1822,17 @@ class Handler(BaseHTTPRequestHandler):
             cat = (body.get("category") or "").lower()
             aid = plain_name(body.get("id"))
             ref_fn = plain_name(body.get("ref"))
-            adir = LIBRARY_DIR / cat / aid
-            meta_p = adir / "meta.json"
-            if cat not in LIBRARY_CATS or not aid or not meta_p.exists() or not ref_fn:
+            adir = inside(LIBRARY_DIR, cat, aid) if cat in LIBRARY_CATS else None
+            ref_fp = inside(adir, ref_fn) if adir and ref_fn else None
+            meta_p = adir / "meta.json" if adir else None
+            if not adir or not meta_p.exists() or not ref_fp:
                 return self._send_json({"ok": False, "error": "Asset or image not found"}, 404)
             meta = load_json(meta_p, {})
             refs = list(meta.get("refs") or [])
             if ref_fn not in refs:
                 # Also allow promoting a saved Character Sheet variation
                 sheet_vals = set((meta.get("sheet") or {}).values())
-                if ref_fn not in sheet_vals or not (adir / ref_fn).is_file():
+                if ref_fn not in sheet_vals or not ref_fp.is_file():
                     return self._send_json({"ok": False, "error": "Image not in asset"}, 404)
             else:
                 refs.remove(ref_fn)
@@ -1842,9 +1843,9 @@ class Handler(BaseHTTPRequestHandler):
         if p in ("/api/library/clean_character", "/api/library/clean_asset"):
             cat = (body.get("category") or "characters").lower()
             aid = plain_name(body.get("id"))
-            adir = LIBRARY_DIR / cat / aid
-            meta_p = adir / "meta.json"
-            if cat not in ("characters", "clothing", "items") or not aid or not meta_p.exists():
+            adir = inside(LIBRARY_DIR, cat, aid) if cat in ("characters", "clothing", "items") else None
+            meta_p = adir / "meta.json" if adir else None
+            if not adir or not meta_p.exists():
                 return self._send_json({"ok": False, "error": "Asset not found or cleaning not supported for this category"}, 404)
             if STATE.gen["active"]:
                 return self._send_json({"ok": False, "error": "Another generation is already running"}, 409)
@@ -1852,8 +1853,8 @@ class Handler(BaseHTTPRequestHandler):
             refs = list(meta.get("refs") or [])
             if not refs:
                 return self._send_json({"ok": False, "error": "No reference image on this asset"}, 400)
-            src = adir / refs[0]
-            if not src.is_file():
+            src = inside(adir, refs[0])
+            if not src or not src.is_file():
                 return self._send_json({"ok": False, "error": "Reference image missing on disk"}, 404)
             staged_fn = f"studio_ref_clean_{int(time.time()*1000)}_{src.name}"
             shutil.copy2(src, INPUT_DIR / staged_fn)
@@ -1960,17 +1961,26 @@ class Handler(BaseHTTPRequestHandler):
                         grouped.setdefault((cat, aid), []).append((info, rel))
                     if not grouped:
                         return self._send_json({"ok": False, "error": "No valid Lumira library assets found in this .zip"}, 400)
+                    max_total = 256 * 1024 * 1024
+                    total_bytes = sum(info.file_size for entries in grouped.values() for info, _ in entries)
+                    if total_bytes > max_total:
+                        return self._send_json({"ok": False, "error": "Archive exceeds maximum uncompressed size (256 MB)"}, 400)
                     imported = 0
                     for (cat, orig_id), entries in grouped.items():
                         target_id = orig_id
-                        target_dir = LIBRARY_DIR / cat / target_id
+                        target_dir = inside(LIBRARY_DIR, cat, target_id)
+                        if not target_dir:
+                            continue
                         if target_dir.exists():
                             target_id = f"{orig_id}_imp_{int(time.time() * 1000) % 100000}"
-                            target_dir = LIBRARY_DIR / cat / target_id
+                            target_dir = inside(LIBRARY_DIR, cat, target_id)
+                            if not target_dir:
+                                continue
                         target_dir.mkdir(parents=True, exist_ok=True)
+                        base_resolved = target_dir.resolve()
                         for info, rel in entries:
                             dest = (target_dir / rel).resolve()
-                            if not str(dest).startswith(str(target_dir.resolve())):
+                            if not dest.is_relative_to(base_resolved):
                                 continue
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             dest.write_bytes(zf.read(info))
