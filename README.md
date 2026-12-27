@@ -11,7 +11,7 @@
 
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-6366f1?style=flat-square" />
-  <img alt="GPU" src="https://img.shields.io/badge/GPU-NVIDIA%20%7C%20Apple%20Silicon-34d399?style=flat-square" />
+  <img alt="GPU" src="https://img.shields.io/badge/GPU-NVIDIA%20%7C%20AMD%20%7C%20Intel%20%7C%20Apple%20Silicon-34d399?style=flat-square" />
   <img alt="Portable" src="https://img.shields.io/badge/portable-USB%20%2F%20External%20Drive-8b5cf6?style=flat-square" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-94a3b8?style=flat-square" />
 </p>
@@ -101,7 +101,7 @@ Models, images, your library and settings are shared. Paths that only make sense
 | Component | Minimum | Recommended |
 | :--- | :--- | :--- |
 | **OS** | Windows 10 (64-bit), Linux with glibc 2.28+ (64-bit), or macOS 14 | Windows 11, a recent Linux, or the latest macOS |
-| **GPU** | NVIDIA GTX 16 / RTX with 8 GB VRAM and driver 580+, or Apple M1 *(experimental)* | NVIDIA RTX 3060 12 GB or better |
+| **GPU** | NVIDIA GTX 16 / RTX with 8 GB VRAM and driver 580+, an AMD Radeon card with ROCm *(Linux)*, Intel Arc *(Linux, experimental)*, or Apple M1 *(experimental)* | NVIDIA RTX 3060 12 GB or better |
 | **RAM** | 16 GB | 32–64 GB |
 | **Disk Space** | ~20 GB free | ~40 GB free (SSD recommended) |
 | **USB stick** | exFAT | A USB 3 SSD: loading models from a slow stick takes minutes |
