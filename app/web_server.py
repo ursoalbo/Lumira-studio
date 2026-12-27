@@ -30,7 +30,7 @@ import engine_setup
 import model_scan
 import platform_support as plat
 from core_helpers import MiniWebSocketClient, folder_size_bytes
-from hardware import check_environment, get_gpu_usage, get_ram_usage, gpu_problem
+from hardware import check_environment, get_gpu_usage, get_ram_usage, gpu_problem, gpu_vendor, recommended_engine_key
 
 ROOT_DIR = plat.find_root(APP_DIR)
 WEB_DIR = APP_DIR / "web"
@@ -359,17 +359,23 @@ class StudioState:
         self.ws = None
 
     def engine_ready(self) -> bool:
-        """True for our own engine, and for one made by the older Install.bat."""
+        """True for our own engine (CUDA/ROCm/XPU/MPS), and for one made by the older Install.bat."""
         old = COMFY_DIR / ".venv" / "Scripts" / "python.exe"
-        return engine_setup.is_installed(ROOT_DIR, plat.platform_key()) or (COMFY_PY == old and old.exists())
+        rec_key = recommended_engine_key()
+        return (
+            engine_setup.is_installed(ROOT_DIR, rec_key)
+            or engine_setup.is_installed(ROOT_DIR, plat.platform_key())
+            or (COMFY_PY == old and old.exists())
+        )
 
     def install_engines(self, systems: list[str], then=None):
         """Installs engines in the background, reporting through the download bar."""
         if self.dl["active"]:
             return False, "A download is already running"
         # ComfyUI is shared, so replacing it for another system would break an engine from the old Install.bat.
-        if not engine_setup.comfy_ready(ROOT_DIR) and plat.platform_key() not in systems:
-            systems = [plat.platform_key(), *systems]
+        rec_key = recommended_engine_key()
+        if not engine_setup.comfy_ready(ROOT_DIR) and rec_key not in systems:
+            systems = [rec_key, *systems]
         self.stop_backend()  # Windows cannot replace files that are in use
         self.pause_dl.clear()
         self.dl.update({"active": True, "progress": 0, "text": "Preparing the engine...", "error": None})
@@ -510,8 +516,14 @@ class StudioState:
                 "--input-directory", INPUT_DIR,
                 "--output-directory", out_dir,
                 "--temp-directory", CACHE_DIR / "tmp",
-                *EXTRA_COMFY_ARGS,
             ]
+            vendor = gpu_vendor()
+            if vendor in ("amd", "intel"):
+                cmd.append("--use-pytorch-cross-attention")
+            gpu_info = get_gpu_usage()
+            if gpu_info and 0 < gpu_info[1] <= 8192:
+                cmd.append("--lowvram")
+            cmd.extend(EXTRA_COMFY_ARGS)
             with open(BACKEND_LOG, "w", encoding="utf-8", errors="replace") as log_file:
                 self.backend_proc = plat.popen_group(cmd, cwd=str(COMFY_DIR), env=plat.portable_env(ROOT_DIR),
                                                      stdin=subprocess.PIPE, stdout=log_file, stderr=subprocess.STDOUT)
@@ -877,6 +889,10 @@ class StudioState:
         gpu_name = gpu[4] if gpu else "No NVIDIA GPU detected"
 
         chip = plat.apple_chip()
+        vendor = gpu_vendor()
+        is_alt_gpu = vendor in ("amd", "intel")
+        cap_id = "florence-2-large" if is_alt_gpu else "joycaption-beta-one-4bit"
+        cap_note = "Florence-2-large (recommended for AMD/Intel)" if is_alt_gpu else "JoyCaption Beta One 4-bit — best quality & uncensored"
         if chip:
             # Apple GPUs share the computer's memory and cannot run the W4A8 or FP8 files.
             gpu_name, vram_gb, tier = chip, ram_gb, "mac"
@@ -884,12 +900,12 @@ class StudioState:
             rec_ids = {"omni-v0.2-int8", "qwen3vl-8b-int8", "qwen21-vae-bf16", "omni-v0.2-turbo-8step", "florence-2-large"}
         elif vram_gb >= 11.5:
             tier = "high"
-            tier_label = "Standard / High (BF16 + JoyCaption Beta One 4-bit — best quality & uncensored)"
-            rec_ids = {"omni-v0.2-bf16", "qwen3vl-8b-w4a8", "qwen21-vae-bf16", "omni-v0.2-turbo-8step", "joycaption-beta-one-4bit"}
+            tier_label = f"Standard / High (BF16 + {cap_note})"
+            rec_ids = {"omni-v0.2-bf16", "qwen3vl-8b-w4a8", "qwen21-vae-bf16", "omni-v0.2-turbo-8step", cap_id}
         elif vram_gb >= 7.5:
             tier = "mid"
-            tier_label = "Compact (INT8 + JoyCaption Beta One 4-bit)"
-            rec_ids = {"omni-v0.2-int8", "qwen3vl-8b-w4a8", "qwen21-vae-bf16", "omni-v0.2-turbo-8step", "joycaption-beta-one-4bit"}
+            tier_label = f"Compact (INT8 + {cap_note})"
+            rec_ids = {"omni-v0.2-int8", "qwen3vl-8b-w4a8", "qwen21-vae-bf16", "omni-v0.2-turbo-8step", cap_id}
         else:
             tier = "low"
             tier_label = "Minimal (Low VRAM + Florence-2-large)"
@@ -913,63 +929,98 @@ class StudioState:
             "system": {"gpu_name": gpu_name, "vram_gb": vram_gb, "ram_gb": ram_gb, "free_disk_gb": free_gb, "tier": tier, "tier_label": tier_label, "problem": gpu_problem()},
             "items": all_items,
             "engine_ready": self.engine_ready(),
-            "engines": engine_setup.status(ROOT_DIR),
+            "engines": engine_setup.status(ROOT_DIR, recommended_engine_key()),
+            "gpu_vendor": vendor,
+            "recommended_engine": recommended_engine_key(),
             "recommended_missing_gb": rec_missing_gb,
             "all_recommended_installed": rec_missing_gb == 0,
         }
 
-    def start_download(self, items: list[dict]):
+    def start_download(self, items: list[dict], max_workers: int = 3):
         if self.dl["active"]:
             return False, "A download is already running"
         self.pause_dl.clear()
-        self.dl.update({"active": True, "progress": 0, "text": "Starting download...", "error": None})
+        self.dl.update({"active": True, "progress": 0, "text": f"Starting {len(items)} download(s)...", "error": None})
 
         def worker():
-            try:
-                for idx, it in enumerate(items, 1):
-                    if self.pause_dl.is_set():
-                        self.dl["text"] = "Paused"
-                        return
-                    self.dl["item_id"] = it.get("id", it["filename"])
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            dl_lock = threading.Lock()
+            t_global = time.perf_counter()
+            per_item: dict[str, dict] = {}
+            for idx, it in enumerate(items):
+                key = f"{idx}:{it.get('id', it['filename'])}"
+                est = int(float(it.get("size_bytes") or 0) or float(it.get("size_gb") or 1.0) * (1024**3))
+                per_item[key] = {"done": 0, "added": 0, "total": est, "active": False, "label": it.get("filename", "")}
+
+            def update_aggregate():
+                with dl_lock:
+                    total_b = sum(max(1, v["total"]) for v in per_item.values())
+                    done_b = sum(min(v["total"], v["done"]) for v in per_item.values())
+                    added_b = sum(v["added"] for v in per_item.values())
+                    active_cnt = sum(1 for v in per_item.values() if v["active"])
+                    finished_cnt = sum(1 for v in per_item.values() if v.get("finished"))
+                    pct = min(99.5, (done_b / max(1, total_b)) * 100.0)
+                    spd = added_b / max(0.001, time.perf_counter() - t_global) / (1024 * 1024)
+                    self.dl["progress"] = round(pct, 1)
+                    if active_cnt > 1:
+                        self.dl["text"] = f"Downloading {active_cnt} files ({finished_cnt}/{len(items)} done) • {pct:.1f}% • {spd:.1f} MB/s"
+                    else:
+                        cur = next((v["label"] for v in per_item.values() if v["active"]), "")
+                        self.dl["text"] = f"[{finished_cnt + 1}/{len(items)}] {cur} • {pct:.1f}% • {spd:.1f} MB/s"
+
+            def download_one(idx: int, it: dict):
+                key = f"{idx}:{it.get('id', it['filename'])}"
+                if self.pause_dl.is_set():
+                    return
+                with dl_lock:
+                    per_item[key]["active"] = True
+                try:
                     if it.get("category") == "captioners":
                         repo_id = it["filename"]
                         size_gb = float(it.get("size_gb") or 5.5)
                         hub_dir = CAPTION_CACHE / "hub"
                         hub_dir.mkdir(parents=True, exist_ok=True)
                         repo = hf_repo_dir(repo_id)
-                        # Reading an image downloads a missing model by itself. Those files are still in use.
                         if not self.extract["active"]:
                             drop_unfinished(repo)
                         base_bytes = downloaded_bytes(repo)
-                        self.dl["text"] = f"[{idx}/{len(items)}] Downloading {it['name']} (~{size_gb} GB)..."
-                        self.dl["progress"] = round(min(99.0, base_bytes / (size_gb * 1024**3) * 100.0), 1)
+                        with dl_lock:
+                            per_item[key]["total"] = int(size_gb * 1024**3)
+                            per_item[key]["done"] = base_bytes
+                        update_aggregate()
                         env = plat.portable_env(ROOT_DIR)
                         code = "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], cache_dir=sys.argv[2])"
                         proc = plat.popen_group([COMFY_PY, "-s", "-c", code, repo_id, hub_dir], env=env, stdin=subprocess.DEVNULL,
                                                 stdout=subprocess.DEVNULL, stderr=self._caption_log())
-                        t0 = time.perf_counter()
                         while proc.poll() is None:
                             if self.pause_dl.wait(1.0):
                                 plat.stop_process(proc)
                                 if not self.extract["active"]:
                                     drop_unfinished(repo)
-                                self.dl["text"] = "Paused (finished files kept)"
                                 return
                             have = downloaded_bytes(repo)
-                            pct = min(99.0, have / (size_gb * 1024**3) * 100.0)
-                            spd = max(0, have - base_bytes) / (time.perf_counter() - t0) / (1024 * 1024)
-                            self.dl["progress"] = round(pct, 1)
-                            self.dl["text"] = f"[{idx}/{len(items)}] {it['name']} • {have/(1024**3):.2f}/{size_gb} GB ({pct:.1f}%) • {spd:.1f} MB/s"
+                            with dl_lock:
+                                per_item[key]["done"] = have
+                                per_item[key]["added"] = max(0, have - base_bytes)
+                            update_aggregate()
                         if proc.returncode != 0:
                             raise RuntimeError(self._caption_error(500) or "Download failed")
-                        self.dl["progress"] = round((idx / len(items)) * 100.0, 1)
-                        continue
+                        with dl_lock:
+                            per_item[key]["done"] = per_item[key]["total"]
+                            per_item[key]["finished"] = True
+                        update_aggregate()
+                        return
+
                     dest_dir = MODELS_DIR / it["category"]
                     dest_dir.mkdir(parents=True, exist_ok=True)
                     dest = dest_dir / it["filename"]
                     part = dest.with_suffix(dest.suffix + ".part")
                     if dest.exists() and dest.stat().st_size > 1024 * 1024:
-                        continue
+                        with dl_lock:
+                            per_item[key]["done"] = per_item[key]["total"]
+                            per_item[key]["finished"] = True
+                        update_aggregate()
+                        return
                     want = int(it.get("size_bytes") or 0)
                     if want >= 4 * 1024**3 and plat.is_fat32(dest_dir):
                         raise RuntimeError("This drive is FAT32, which cannot hold files over 4 GB. Format it as exFAT and try again.")
@@ -984,38 +1035,56 @@ class StudioState:
                         if existing > 0 and getattr(resp, "status", 200) == 200:
                             existing = 0
                         cl = resp.headers.get("Content-Length")
-                        total = existing + int(cl) if cl and cl.isdigit() else 0
+                        total = existing + int(cl) if cl and cl.isdigit() else per_item[key]["total"]
                         dl = existing
-                        t0 = time.perf_counter()
+                        with dl_lock:
+                            per_item[key]["total"] = total
+                            per_item[key]["done"] = dl
                         with part.open("ab" if existing > 0 else "wb") as f:
                             while True:
                                 if self.pause_dl.is_set():
-                                    self.dl["text"] = "Paused (partial file kept)"
                                     return
                                 chunk = resp.read(1024 * 1024)
                                 if not chunk:
                                     break
                                 f.write(chunk)
                                 dl += len(chunk)
-                                spd = (dl - existing) / max(0.001, time.perf_counter() - t0) / (1024 * 1024)
-                                pct = (dl / total * 100.0) if total > 0 else 0
-                                self.dl["progress"] = round(pct, 1)
-                                self.dl["text"] = f"[{idx}/{len(items)}] {it['filename']} • {pct:.1f}% • {spd:.1f} MB/s"
+                                with dl_lock:
+                                    per_item[key]["done"] = dl
+                                    per_item[key]["added"] = max(0, dl - existing)
+                                update_aggregate()
                     if total and dl != total:
                         raise RuntimeError(f"{it['filename']} stopped early. Press Download again to continue.")
                     if it.get("sha256"):
-                        self.dl["text"] = f"[{idx}/{len(items)}] Checking {it['filename']}..."
+                        self.dl["text"] = f"Checking {it['filename']}..."
                         digest = model_scan.sha256_of(part, stop=self.pause_dl.is_set)
                         if not digest:
-                            self.dl["text"] = "Paused (partial file kept)"
                             return
                         if digest != it["sha256"]:
                             part.unlink()
                             raise RuntimeError(f"{it['filename']} arrived damaged and was removed. Press Download again.")
                     os.replace(part, dest)
+                    with dl_lock:
+                        per_item[key]["done"] = per_item[key]["total"]
+                        per_item[key]["finished"] = True
+                    update_aggregate()
+                finally:
+                    with dl_lock:
+                        per_item[key]["active"] = False
+
+            try:
+                workers = max(1, min(max_workers, len(items)))
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    futs = [ex.submit(download_one, idx, it) for idx, it in enumerate(items)]
+                    for fut in as_completed(futs):
+                        fut.result()
+                if self.pause_dl.is_set():
+                    self.dl["text"] = "Paused (partial files kept)"
+                    return
                 self.dl["progress"] = 100
                 self.dl["text"] = "All downloads complete!"
             except Exception as exc:
+                self.pause_dl.set()
                 self.dl["error"] = str(exc)
                 self.dl["text"] = f"Error: {exc}"
             finally:
@@ -1041,6 +1110,12 @@ class StudioState:
                     f["installed"] = (self.is_hf_repo_installed(f["filename"]) if f["repo"]
                                       else self.model_path(f["category"], f["filename"]) is not None)
                     f["can_use_in_place"] = not f["repo"] and self._in_place_ok(f)
+                    if f["repo"]:
+                        f["in_place_reason"] = "copy only — HF repo folder"
+                    elif not f["can_use_in_place"]:
+                        f["in_place_reason"] = "copy only — filename already exists in Lumira"
+                    else:
+                        f["in_place_reason"] = ""
                 gb = sum(f["size_bytes"] for f in found) / 1024**3
                 state.update(results=found, done=True,
                              text=f"Found {len(found)} model(s), {gb:.1f} GB you don't need to download." if found
@@ -1386,7 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                 "root": str(ROOT_DIR),
                 "sizes_gb": sizes,
                 "library_mb": lib_mb,
-                "system": plat.platform_key(),
+                "system": recommended_engine_key(),
                 "engine_ok": STATE.engine_ready(),
                 "engines": engines,
                 "filesystem": plat.filesystem_type(ROOT_DIR),
@@ -2099,7 +2174,7 @@ class Handler(BaseHTTPRequestHandler):
             to_dl = [it for it in plan["items"] if (not it["installed"]) and (it.get("id") in ids)]
             engines = [k for k in body.get("engines") or [] if k in engine_setup.SYSTEMS]
             if not STATE.engine_ready():
-                engines.insert(0, plat.platform_key())
+                engines.insert(0, recommended_engine_key())
             if engines:
                 then = (lambda: STATE.start_download(to_dl)) if to_dl else None
                 ok, msg = STATE.install_engines(list(dict.fromkeys(engines)), then)

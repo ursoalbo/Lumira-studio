@@ -2139,7 +2139,7 @@ function renderScan(results) {
     <label class="setup-row ${r.installed ? "done" : ""}">
       <input type="checkbox" data-id="${esc(r.id)}" ${scanSelected.has(r.id) ? "checked" : ""} ${r.installed ? "disabled" : ""} />
       <div class="setup-row-info">
-        <div class="setup-row-title">${esc(r.name)} ${r.installed ? `<span class="badge-ok">✓ Already in Lumira</span>` : `<span class="muted small">${(r.size_bytes / 1024 ** 3).toFixed(2)} GB</span>`}</div>
+        <div class="setup-row-title">${esc(r.name)} ${r.installed ? `<span class="badge-ok">✓ Already in Lumira</span>` : `<span class="muted small">${(r.size_bytes / 1024 ** 3).toFixed(2)} GB${!r.can_use_in_place && r.in_place_reason ? ` • ${esc(r.in_place_reason)}` : ""}</span>`}</div>
         <div class="setup-row-sub">${esc(r.source)}: ${esc(r.path)}</div>
       </div>
     </label>`).join("");
@@ -2157,6 +2157,7 @@ $("btn-scan").onclick = openScan;
 $("btn-setup-scan").onclick = openScan;
 $("btn-scan-start").onclick = startScan;
 $("btn-scan-close").onclick = () => { api("/api/scan/stop", { method: "POST", body: "{}" }); $("scan-modal").classList.add("hidden"); };
+$("btn-scan-continue").onclick = () => { api("/api/scan/stop", { method: "POST", body: "{}" }); $("scan-modal").classList.add("hidden"); openSetupModal(); };
 $("btn-scan-folder").onclick = async () => {
   const res = await askFolder("/api/scan/folder");
   if (res.ok) startScan();

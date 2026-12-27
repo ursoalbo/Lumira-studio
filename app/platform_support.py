@@ -86,6 +86,14 @@ def portable_env(root: Path) -> dict:
     })
     if IS_MAC:
         env.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+    elif not IS_WINDOWS and "HSA_OVERRIDE_GFX_VERSION" not in env:
+        try:
+            from hardware import amd_hsa_override
+            override = amd_hsa_override()
+            if override:
+                env["HSA_OVERRIDE_GFX_VERSION"] = override
+        except Exception:
+            pass
     return env
 
 

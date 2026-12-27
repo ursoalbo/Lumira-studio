@@ -37,7 +37,21 @@ SYSTEMS = {
         "exe": "python/python.exe", "site": "python/Lib/site-packages",
     },
     "linux-x64": {
-        "label": "Linux",
+        "label": "Linux (NVIDIA CUDA)",
+        "python": (_PY.format("x86_64-unknown-linux-gnu"), "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"),
+        "wheels": [*(f"manylinux_2_{n}_x86_64" for n in range(28, 4, -1)), "manylinux2014_x86_64", "manylinux2010_x86_64",
+                   "manylinux1_x86_64", "linux_x86_64"],
+        "exe": "python/bin/python3.13", "site": "python/lib/python3.13/site-packages",
+    },
+    "linux-x64-rocm": {
+        "label": "Linux (AMD ROCm)",
+        "python": (_PY.format("x86_64-unknown-linux-gnu"), "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"),
+        "wheels": [*(f"manylinux_2_{n}_x86_64" for n in range(28, 4, -1)), "manylinux2014_x86_64", "manylinux2010_x86_64",
+                   "manylinux1_x86_64", "linux_x86_64"],
+        "exe": "python/bin/python3.13", "site": "python/lib/python3.13/site-packages",
+    },
+    "linux-x64-xpu": {
+        "label": "Linux (Intel Arc XPU, experimental)",
         "python": (_PY.format("x86_64-unknown-linux-gnu"), "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"),
         "wheels": [*(f"manylinux_2_{n}_x86_64" for n in range(28, 4, -1)), "manylinux2014_x86_64", "manylinux2010_x86_64",
                    "manylinux1_x86_64", "linux_x86_64"],
@@ -51,7 +65,7 @@ SYSTEMS = {
     },
 }
 # Room for the engine, the download cache and exFAT's rounding up of small files.
-NEEDED_GB = {"windows-x64": 11, "linux-x64": 15, "macos-arm64": 5}
+NEEDED_GB = {"windows-x64": 11, "linux-x64": 15, "linux-x64-rocm": 16, "linux-x64-xpu": 14, "macos-arm64": 5}
 
 
 class Cancelled(Exception):
@@ -59,17 +73,23 @@ class Cancelled(Exception):
 
 
 def _lock_id(key: str) -> str:
-    lines = (LOCK_DIR / f"{key}.lock").read_text(encoding="utf-8").splitlines()
+    lock_path = LOCK_DIR / f"{key}.lock"
+    if not lock_path.exists():
+        return ""
+    lines = lock_path.read_text(encoding="utf-8").splitlines()
     return hashlib.sha256("\n".join(ln for ln in lines if not ln.lstrip().startswith("#")).encode()).hexdigest()[:16]
 
 
 def is_installed(root: Path, key: str) -> bool:
+    lid = _lock_id(key)
+    if not lid:
+        return False
     base = root / "engine" / key
     try:
         info = json.loads((base / "engine.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return (info.get("lock") == _lock_id(key) and (base / SYSTEMS[key]["exe"]).exists() and comfy_ready(root))
+    return (info.get("lock") == lid and (base / SYSTEMS[key]["exe"]).exists() and comfy_ready(root))
 
 
 def comfy_ready(root: Path) -> bool:
@@ -79,8 +99,9 @@ def comfy_ready(root: Path) -> bool:
         return False
 
 
-def status(root: Path) -> dict:
-    return {key: {"label": s["label"], "installed": is_installed(root, key), "this_system": key == plat.platform_key()}
+def status(root: Path, active_key: str = "") -> dict:
+    cur = active_key or plat.platform_key()
+    return {key: {"label": s["label"], "installed": is_installed(root, key), "this_system": key == cur, "lock_ready": bool(_lock_id(key))}
             for key, s in SYSTEMS.items()}
 
 
@@ -92,13 +113,20 @@ def _download(url: str, sha: str, dest: Path, say, cancelled):
         digest, done = hashlib.sha256(), 0
         try:
             with urlopen(Request(url, headers={"User-Agent": "Lumira-Studio-Portable/1.0"}), timeout=45) as resp, part.open("wb") as f:
+                cl = resp.headers.get("Content-Length")
+                total = int(cl) if cl and cl.isdigit() else 0
+                t0 = time.perf_counter()
                 while chunk := resp.read(1024 * 1024):
                     if cancelled():
                         raise Cancelled
                     f.write(chunk)
                     digest.update(chunk)
                     done += len(chunk)
-                    say(f"Downloading {dest.name} • {done / 1024**2:.0f} MB")
+                    spd = done / max(0.001, time.perf_counter() - t0) / (1024 * 1024)
+                    if total > 0:
+                        say(f"Downloading {dest.name} • {done / 1024**2:.0f}/{total / 1024**2:.0f} MB ({done / total * 100:.1f}%) • {spd:.1f} MB/s")
+                    else:
+                        say(f"Downloading {dest.name} • {done / 1024**2:.0f} MB • {spd:.1f} MB/s")
             if digest.hexdigest() != sha:
                 raise RuntimeError(f"{dest.name} arrived damaged.")
             os.replace(part, dest)

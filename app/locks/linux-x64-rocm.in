@@ -1,0 +1,6 @@
+-r comfyui.in
+accelerate
+huggingface_hub
+# Note: CUDA-only bitsandbytes is omitted on ROCm; Florence-2-large is recommended.
+torch==2.14.1+rocm7.2
+torchvision==0.29.1+rocm7.2

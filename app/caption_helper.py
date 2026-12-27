@@ -27,13 +27,21 @@ def load_joycaption(hub_dir: Path, model_id: str):
     from transformers import AutoProcessor, LlavaForConditionalGeneration
 
     print("STATUS: Loading JoyCaption Beta One 4-bit...", flush=True)
-    processor = AutoProcessor.from_pretrained(model_id, cache_dir=str(hub_dir))
-    model = LlavaForConditionalGeneration.from_pretrained(
-        model_id,
-        torch_dtype=torch.bfloat16,
-        device_map="auto",
-        cache_dir=str(hub_dir),
-    )
+    try:
+        processor = AutoProcessor.from_pretrained(model_id, cache_dir=str(hub_dir))
+        model = LlavaForConditionalGeneration.from_pretrained(
+            model_id,
+            torch_dtype=torch.bfloat16,
+            device_map="auto",
+            cache_dir=str(hub_dir),
+        )
+    except Exception as exc:
+        if getattr(torch.version, "hip", None):
+            raise RuntimeError(
+                f"JoyCaption 4-bit failed to load on AMD ROCm ({exc}). "
+                "Switch the Offline Image-to-Prompt Engine to 'Florence-2-large' in Settings."
+            ) from exc
+        raise
     model.eval()
     # hevlav's 4-bit export quantized SigLIP's unused pooling head's MultiheadAttention
     # out_proj to uint8 (Byte), which breaks F.multi_head_attention_forward in transformers 5.x.

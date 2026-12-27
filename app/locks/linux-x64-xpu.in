@@ -1,0 +1,6 @@
+-r comfyui.in
+accelerate
+huggingface_hub
+# Intel Arc (XPU) experimental engine — Florence-2-large recommended.
+torch==2.9.1+xpu
+torchvision

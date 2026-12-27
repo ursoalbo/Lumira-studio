@@ -8,6 +8,9 @@
 
 - 64-bit Linux (x86_64) with glibc 2.28 or newer. Lumira was started on clean copies of Debian 11, Ubuntu 24.04 and Fedora 43. Images were made on Arch.
 - An NVIDIA card: GTX 16 or RTX, with 8 GB of video memory or more. 12 GB or more is better.
+- **OR** an AMD Radeon card (RX 6000/7000 series or newer) with **ROCm** installed — Lumira auto-detects it (skipping integrated Ryzen iGPUs when a discrete card is present), selects `linux-x64-rocm`, sets `HSA_OVERRIDE_GFX_VERSION` automatically for consumer RDNA2/RDNA3 targets (`gfx1031`/`1032`/`1034`/`1101`/`1102`), enables `--use-pytorch-cross-attention` (plus `--lowvram` for ≤8 GB VRAM), and defaults to **Florence-2-large** for captioning.
+- **OR** (experimental) an Intel Arc GPU with `xpu-smi` (`linux-x64-xpu`).
+- *Note:* Run `sh app/locks/lock.sh` with `uv` installed to generate the SHA-256 `.lock` files for `linux-x64-rocm` and `linux-x64-xpu` before first install.
 - The NVIDIA driver from your distribution, version **580 or newer**.
 - About 40 GB free for the engine and the recommended models.
 - If you use a USB stick: format it as **exFAT**. FAT32 can't hold the main model.
