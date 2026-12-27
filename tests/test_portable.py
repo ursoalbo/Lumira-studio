@@ -233,8 +233,11 @@ class LockTests(unittest.TestCase):
             self.assertGreater(len(packages), 50, key)
             self.assertTrue(all(ln.endswith("\\") for ln in packages), key)
             # PyTorch uses Triton if it is there, and Triton needs a C compiler on the computer.
-            self.assertNotRegex(text, r"(?m)^triton")
-            self.assertEqual("+cu130" in text, key != "macos-arm64", key)
+            # Vendor triton wheels (triton-rocm, pytorch-triton-xpu) ship with torch and are fine.
+            self.assertNotRegex(text, r"(?m)^triton==")
+            # Every non-macOS engine uses a vendor torch build (CUDA, ROCm or XPU); macOS uses plain PyPI torch.
+            torch = next(ln for ln in packages if ln.startswith("torch=="))
+            self.assertEqual("+" in torch, key != "macos-arm64", key)
 
     def test_catalog_downloads_have_checksums(self):
         catalog = json.loads((REPO / "app/models_catalog.json").read_text(encoding="utf-8"))
