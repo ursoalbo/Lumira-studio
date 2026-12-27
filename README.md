@@ -83,8 +83,8 @@ Models, images, your library and settings are shared. Paths that only make sense
 | Feature | What it does for you |
 | :--- | :--- |
 | **✨ Draft 4× → High-Res** | Renders 4 fast previews in your chosen aspect ratio, lets you pick the winner, then renders it full-res with **Same Seed** or **I2I Lock**! |
-| **👤 Asset Library** | Save **Characters**, **Clothing**, **Items**, and **Environments** — mix up to 4 references together in the same scene for consistent identity. |
-| **🎞 5× Character Sheet** | One click creates 5 consistent angles (front, 3/4 left/right, side profile, full body) from a single character photo. |
+| **👤 Asset Library** | Save **Characters**, **Scenes**, **Clothing**, **Items**, and **Environments** with tags, mix up to 4 references in the **Compose** tab, export/import library `.zip` packs, and clean references into studio cutouts. |
+| **🎞 5× Character Sheet** | Create and queue 5 consistent angles (front, 3/4 left/right, side profile, full body) from a single character photo, and remake individual angles anytime. |
 | **🔍 Offline Image → Prompt** | Drag & drop any image and click **Extract** — built-in **JoyCaption Beta One (4-bit, Uncensored)** writes a detailed prompt for you (or switch to lighter **Florence-2-large**). |
 | **✨ Offline Prompt Enhancer** | Turns a short idea like *"knight in the rain"* into a rich, photorealistic prompt instantly — no internet or external API needed. |
 | **⇄ Before / After Wipe Slider** | Drag a divider right over the preview to compare your reference image and generated result. |
