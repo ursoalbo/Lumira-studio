@@ -41,7 +41,7 @@ COMFY_RUNNER = APP_DIR / "comfy_runner.py"
 COMFY_USER_DIR = ENGINE_DIR / "user"
 MODELS_DIR = ROOT_DIR / "models"
 LIBRARY_DIR = ROOT_DIR / "library"
-LIBRARY_CATS = ("characters", "clothing", "items", "environments")
+LIBRARY_CATS = ("characters", "scenes", "clothing", "items", "environments")
 CAPTION_CACHE = MODELS_DIR / "captioners"
 CACHE_DIR = ROOT_DIR / "cache"
 INPUT_DIR = ROOT_DIR / "input"
@@ -334,6 +334,7 @@ class StudioState:
             "active": False,
             "text": "",
         }
+        self.sheet_jobs = {}
         self.cap_proc = None
         self.cap_engine = None
         self.cap_lock = threading.Lock()
@@ -624,14 +625,14 @@ class StudioState:
         except OSError:
             return ""
 
-    def extract_with_warm(self, image_path: Path, engine: str, keep_warm: bool) -> tuple[bool, str]:
+    def extract_with_warm(self, image_path: Path, engine: str, keep_warm: bool, mode: str = "general") -> tuple[bool, str]:
         label = "JoyCaption Beta One 4-bit" if engine == "joycaption" else "Florence-2-large"
         self.extract = {"active": True, "text": f"Starting {label}..."}
         try:
             if not keep_warm:
                 self.unload_captioner()
                 proc = plat.popen_group(
-                    [COMFY_PY, "-s", CAPTION_HELPER, "--image", image_path, "--cache-dir", CAPTION_CACHE, "--engine", engine],
+                    [COMFY_PY, "-s", CAPTION_HELPER, "--image", image_path, "--cache-dir", CAPTION_CACHE, "--engine", engine, "--mode", mode],
                     env=plat.portable_env(ROOT_DIR), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=self._caption_log(),
                     text=True, encoding="utf-8", errors="replace",
                 )
@@ -672,7 +673,7 @@ class StudioState:
                         return False, err
 
                 self.extract["text"] = f"Analyzing image with warm {label}..."
-                self.cap_proc.stdin.write(json.dumps({"image": str(image_path)}) + "\n")
+                self.cap_proc.stdin.write(json.dumps({"image": str(image_path), "mode": mode}) + "\n")
                 self.cap_proc.stdin.flush()
                 for line in self.cap_proc.stdout:
                     line = line.strip()
@@ -686,6 +687,20 @@ class StudioState:
             return False, str(exc)
         finally:
             self.extract = {"active": False, "text": ""}
+
+    def maybe_strip_metadata(self, data: bytes) -> bytes:
+        if not self.cfg.get("strip_metadata", False):
+            return data
+        try:
+            import io
+            from PIL import Image as _PILImage
+            from PIL.PngImagePlugin import PngInfo as _PngInfo
+            with _PILImage.open(io.BytesIO(data)) as im:
+                out = io.BytesIO()
+                im.save(out, format="PNG", pnginfo=_PngInfo())
+                return out.getvalue()
+        except Exception:
+            return data
 
     def run_upscale(self, filename: str, scale_factor: float = 0.5):
         if self.gen["active"]:
@@ -726,7 +741,7 @@ class StudioState:
                             data = http_bytes(f"{self.comfy_url}/view?filename={urllib.parse.quote(info['filename'])}&subfolder={urllib.parse.quote(info.get('subfolder',''))}&type={info.get('type','output')}")
                             save_path = self.output_dir / info["filename"]
                             if not save_path.exists():
-                                save_path.write_bytes(data)
+                                save_path.write_bytes(self.maybe_strip_metadata(data))
                             self.gen["last_file"] = info["filename"]
                         break
                 el = time.perf_counter() - t0
@@ -812,7 +827,7 @@ class StudioState:
                                 data = http_bytes(f"{self.comfy_url}/view?filename={urllib.parse.quote(info['filename'])}&subfolder={urllib.parse.quote(info.get('subfolder',''))}&type={info.get('type','output')}")
                                 save_path = out_dir / info["filename"]
                                 if not save_path.exists():
-                                    save_path.write_bytes(data)
+                                    save_path.write_bytes(self.maybe_strip_metadata(data))
                                 self.gen["last_file"] = info["filename"]
                                 if is_draft:
                                     self.gen["draft_items"].append({"file": info["filename"], "seed": cur_seed})
@@ -1147,6 +1162,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ct)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1236,6 +1252,22 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/library":
             cat_filter = (qs.get("cat", ["all"])[0] or "all").lower()
             q = (qs.get("q", [""])[0] or "").lower()
+            tag_filter = (qs.get("tag", [""])[0] or "").strip().lower()
+            counts = {"all": 0}
+            tag_set = set()
+            for c in LIBRARY_CATS:
+                cdir = LIBRARY_DIR / c
+                cnt = 0
+                if cdir.exists():
+                    for sub in cdir.iterdir():
+                        mp = sub / "meta.json"
+                        if sub.is_dir() and mp.exists():
+                            cnt += 1
+                            for tg in (load_json(mp, {}).get("tags") or []):
+                                if tg:
+                                    tag_set.add(str(tg).strip().lower())
+                counts[c] = cnt
+                counts["all"] += cnt
             cats = LIBRARY_CATS if cat_filter == "all" else ((cat_filter,) if cat_filter in LIBRARY_CATS else LIBRARY_CATS)
             items = []
             for c in cats:
@@ -1246,12 +1278,17 @@ class Handler(BaseHTTPRequestHandler):
                     meta_p = sub / "meta.json"
                     if sub.is_dir() and meta_p.exists():
                         m = load_json(meta_p, {})
-                        if q and q not in (m.get("name", "") + " " + m.get("description", "")).lower():
+                        item_tags = [str(t).strip().lower() for t in (m.get("tags") or []) if str(t).strip()]
+                        if tag_filter and tag_filter not in item_tags:
+                            continue
+                        if q and q not in (m.get("name", "") + " " + m.get("description", "") + " " + " ".join(item_tags)).lower():
                             continue
                         m["category"] = c
                         m["id"] = sub.name
+                        m["tags"] = item_tags
+                        m["sheet_job"] = STATE.sheet_jobs.get(sub.name)
                         items.append(m)
-            return self._send_json({"items": items, "library_dir": str(LIBRARY_DIR)})
+            return self._send_json({"items": items, "counts": counts, "all_tags": sorted(tag_set), "library_dir": str(LIBRARY_DIR)})
         if p.startswith("/api/library_img/"):
             parts = urllib.parse.unquote(p[len("/api/library_img/"):]).split("/")
             fp = inside(LIBRARY_DIR, *parts) if len(parts) == 3 and parts[0] in LIBRARY_CATS else None
@@ -1261,6 +1298,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/favorites":
             return self._send_json({"favorites": load_json(FAVORITES_FILE, [])})
+        if p == "/api/library/export":
+            import io
+            cat_filter = (qs.get("cat", ["all"])[0] or "all").lower()
+            cats = LIBRARY_CATS if cat_filter == "all" else ((cat_filter,) if cat_filter in LIBRARY_CATS else None)
+            if cats is None:
+                return self._send_json({"ok": False, "error": "Invalid category"}, 400)
+            buf = io.BytesIO()
+            asset_count = 0
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for c in cats:
+                    cdir = LIBRARY_DIR / c
+                    if not cdir.exists():
+                        continue
+                    for sub in sorted(cdir.iterdir()):
+                        if sub.is_dir() and (sub / "meta.json").exists():
+                            asset_count += 1
+                            for fp in sub.rglob("*"):
+                                if fp.is_file():
+                                    zf.write(fp, arcname=f"library/{c}/{sub.name}/{fp.relative_to(sub).as_posix()}")
+                manifest = {"format": "lumira-library-export", "version": 1, "category": cat_filter, "asset_count": asset_count, "exported_at": time.strftime("%Y-%m-%d %H:%M")}
+                zf.writestr("lumira_library_manifest.json", json.dumps(manifest, indent=2))
+            data = buf.getvalue()
+            label = "all" if cat_filter == "all" else cat_filter
+            fname = f"lumira_library_{label}_{time.strftime('%Y%m%d_%H%M%S')}.zip"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if p == "/api/gallery":
             q = (qs.get("q", [""])[0] or "").lower()
             fav_only = (qs.get("fav", ["0"])[0] or "0") == "1"
@@ -1278,6 +1346,30 @@ class Handler(BaseHTTPRequestHandler):
         if p.startswith("/api/image/"):
             fp = inside(STATE.output_dir, urllib.parse.unquote(p[len("/api/image/"):]))
             return self._send_file(fp) if fp else self.send_error(404)
+        if p.startswith("/api/image_clean/"):
+            fp = inside(STATE.output_dir, urllib.parse.unquote(p[len("/api/image_clean/"):]))
+            if not fp or not fp.is_file():
+                self.send_error(404)
+                return
+            import io
+            from PIL import Image as _PILImage
+            from PIL.PngImagePlugin import PngInfo as _PngInfo
+            try:
+                with _PILImage.open(fp) as im:
+                    buf = io.BytesIO()
+                    im.save(buf, format="PNG", pnginfo=_PngInfo())
+                    data = buf.getvalue()
+            except Exception:
+                data = fp.read_bytes()
+            clean_name = f"clean_{fp.stem}.png"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Disposition", f'attachment; filename="{clean_name}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if p.startswith("/api/ref/"):
             fp = inside(INPUT_DIR, urllib.parse.unquote(p[len("/api/ref/"):]))
             return self._send_file(fp) if fp else self.send_error(404)
@@ -1288,10 +1380,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json({"log": "No backend log yet."})
         if p == "/api/diagnostics":
             sizes = {k: round(folder_size_bytes(ROOT_DIR / k) / (1024**3), 2) for k in ("engine", "models", "output", "cache", "logs")}
+            lib_mb = {c: round(folder_size_bytes(LIBRARY_DIR / c) / (1024**2), 2) for c in LIBRARY_CATS}
             engines = [d.name for d in sorted(ENGINE_DIR.iterdir()) if (d / "python").is_dir() and "-" in d.name]
             return self._send_json({
                 "root": str(ROOT_DIR),
                 "sizes_gb": sizes,
+                "library_mb": lib_mb,
                 "system": plat.platform_key(),
                 "engine_ok": STATE.engine_ready(),
                 "engines": engines,
@@ -1470,7 +1564,22 @@ class Handler(BaseHTTPRequestHandler):
             if not saved_refs:
                 shutil.rmtree(adir, ignore_errors=True)
                 return self._send_json({"ok": False, "error": "No image provided to save"}, 400)
-            meta = {"id": aid, "name": name, "category": cat, "description": desc, "refs": saved_refs, "created_at": time.strftime("%Y-%m-%d %H:%M")}
+            raw_tags = body.get("tags") or []
+            if isinstance(raw_tags, str):
+                raw_tags = [t.strip().lower() for t in raw_tags.split(",") if t.strip()]
+            meta = {"id": aid, "name": name, "category": cat, "description": desc, "tags": sorted(set(raw_tags)), "refs": saved_refs, "created_at": time.strftime("%Y-%m-%d %H:%M")}
+            if body.get("fidelity"):
+                meta["fidelity"] = str(body.get("fidelity"))
+            # Detect natural dimensions & closest Lumira aspect ratio for Scenes (or any asset)
+            try:
+                from PIL import Image as _PILImage
+                with _PILImage.open(adir / saved_refs[0]) as _im:
+                    iw, ih = _im.size
+                meta["width"], meta["height"] = iw, ih
+                ratios = [("1:1", 1.0), ("3:4", 3 / 4), ("4:3", 4 / 3), ("9:16", 9 / 16), ("16:9", 16 / 9)]
+                meta["aspect_ratio"] = min(ratios, key=lambda r: abs((iw / max(1, ih)) - r[1]))[0]
+            except Exception:
+                pass
             save_json(adir / "meta.json", meta)
             return self._send_json({"ok": True, "item": meta})
         if p == "/api/library/use":
@@ -1481,14 +1590,29 @@ class Handler(BaseHTTPRequestHandler):
             if cat not in LIBRARY_CATS or not aid or not meta_p.exists():
                 return self._send_json({"ok": False, "error": "Asset not found"}, 404)
             meta = load_json(meta_p, {})
+            req_ref = plain_name(body.get("ref")) if body.get("ref") else ""
+            if req_ref and (adir / req_ref).is_file():
+                ref_list = [req_ref]
+            else:
+                ref_list = (meta.get("refs") or [])[:4]
             staged = []
-            for fn in (meta.get("refs") or [])[:4]:
+            for fn in ref_list:
                 src = adir / fn
                 if src.exists():
                     out_fn = f"studio_ref_{int(time.time()*1000)}_{aid}_{fn}"
                     shutil.copy2(src, INPUT_DIR / out_fn)
                     staged.append({"filename": out_fn, "name": f"{meta.get('name', aid)} ({fn})"})
-            return self._send_json({"ok": True, "refs": staged, "description": meta.get("description", ""), "name": meta.get("name", aid), "category": cat})
+            return self._send_json({
+                "ok": True,
+                "refs": staged,
+                "description": meta.get("description", ""),
+                "name": meta.get("name", aid),
+                "category": cat,
+                "aspect_ratio": meta.get("aspect_ratio"),
+                "width": meta.get("width"),
+                "height": meta.get("height"),
+                "fidelity": meta.get("fidelity", "balanced"),
+            })
         if p == "/api/library/update":
             old_cat = (body.get("old_category") or "characters").lower()
             new_cat = (body.get("category") or old_cat).lower()
@@ -1503,6 +1627,11 @@ class Handler(BaseHTTPRequestHandler):
             meta["name"] = (body.get("name") or meta.get("name", aid)).strip()
             meta["description"] = (body.get("description") or "").strip()
             meta["category"] = new_cat
+            if "tags" in body:
+                rt = body.get("tags") or []
+                if isinstance(rt, str):
+                    rt = [t.strip().lower() for t in rt.split(",") if t.strip()]
+                meta["tags"] = sorted(set(rt))
             target_dir = old_dir
             if new_cat != old_cat:
                 target_dir = LIBRARY_DIR / new_cat / aid
@@ -1528,13 +1657,33 @@ class Handler(BaseHTTPRequestHandler):
                     tmp_fp = INPUT_DIR / f"studio_desc_{int(time.time()*1000)}.png"
                     tmp_fp.write_bytes(raw)
                     target_fp = tmp_fp
+            elif src_type == "edit":
+                old_cat = (body.get("old_category") or body.get("category") or "characters").lower()
+                aid = plain_name(body.get("id"))
+                adir = LIBRARY_DIR / old_cat / aid
+                meta_p = adir / "meta.json"
+                if old_cat in LIBRARY_CATS and aid and meta_p.exists():
+                    m = load_json(meta_p, {})
+                    if m.get("refs"):
+                        cand = adir / m["refs"][0]
+                        if cand.is_file():
+                            target_fp = cand
             if not target_fp or not target_fp.is_file():
                 return self._send_json({"ok": False, "error": "No image available to describe"}, 400)
             engine = STATE.cfg.get("captioner_engine", "joycaption")
             keep_warm = bool(STATE.cfg.get("keep_captioner_warm", False))
+            cat_to_mode = {
+                "characters": "character",
+                "scenes": "scene",
+                "clothing": "clothing",
+                "items": "item",
+                "environments": "environment",
+            }
+            req_cat = (body.get("category") or "").lower()
+            desc_mode = body.get("mode") if body.get("mode") in ("general", "character", "scene", "clothing", "item", "environment") else cat_to_mode.get(req_cat, "general")
             try:
-                ok, out = STATE.extract_with_warm(target_fp, engine, keep_warm)
-                return self._send_json({"ok": ok, "description": out if ok else "", "error": "" if ok else out})
+                ok, out = STATE.extract_with_warm(target_fp, engine, keep_warm, mode=desc_mode)
+                return self._send_json({"ok": ok, "description": out if ok else "", "error": "" if ok else out, "mode": desc_mode})
             finally:
                 if tmp_fp:
                     tmp_fp.unlink(missing_ok=True)
@@ -1545,39 +1694,75 @@ class Handler(BaseHTTPRequestHandler):
             meta_p = adir / "meta.json"
             if cat not in LIBRARY_CATS or not aid or not meta_p.exists():
                 return self._send_json({"ok": False, "error": "Character not found"}, 404)
-            if STATE.gen["active"]:
-                return self._send_json({"ok": False, "error": "Generation already running"}, 409)
             meta = load_json(meta_p, {})
             if not (meta.get("refs") or []):
                 return self._send_json({"ok": False, "error": "No reference image on this character"}, 400)
             src = adir / meta["refs"][0]
             staged_fn = f"studio_ref_sheet_{int(time.time()*1000)}_{src.name}"
             shutil.copy2(src, INPUT_DIR / staged_fn)
-            desc = (meta.get("description") or meta.get("name") or "the character").strip()
-            angles = [
-                ("front_closeup", f"front close-up portrait of {desc}, looking directly at camera, clean studio neutral background, crisp photorealistic lighting"),
-                ("three_quarter_left", f"three-quarter left view portrait of {desc}, clean studio neutral background, natural lighting, photorealistic"),
-                ("three_quarter_right", f"three-quarter right view portrait of {desc}, clean studio neutral background, natural lighting, photorealistic"),
-                ("side_profile", f"side profile view of {desc}, clean studio neutral background, sharp facial contour, natural lighting, photorealistic"),
-                ("full_body", f"full-body standing shot of {desc}, head to toe centered in frame, clean studio neutral background, natural lighting, photorealistic"),
+            all_angles = [
+                ("front_closeup", "Front close-up portrait of the person from image 1, looking directly at the camera, clean neutral light-gray studio background, soft even studio lighting, preserve exact face, hair, and likeness. No phones, mirrors, or held objects."),
+                ("three_quarter_left", "Three-quarter left view portrait of the person from image 1, clean neutral light-gray studio background, soft even studio lighting, preserve exact face, hair, and likeness. No phones, mirrors, or held objects."),
+                ("three_quarter_right", "Three-quarter right view portrait of the person from image 1, clean neutral light-gray studio background, soft even studio lighting, preserve exact face, hair, and likeness. No phones, mirrors, or held objects."),
+                ("side_profile", "Side profile view portrait of the person from image 1, clean neutral light-gray studio background, sharp facial contour, soft even studio lighting, preserve exact face, hair, and likeness. No phones, mirrors, or held objects."),
+                ("full_body", "Full-body standing shot of the person from image 1, head to toe centered in frame, relaxed neutral pose, hands empty at sides, clean neutral light-gray studio background, soft even studio lighting, preserve exact face, hair, and likeness. No phones, mirrors, or held objects."),
             ]
+            req_angles = body.get("angles")
+            if isinstance(req_angles, list) and req_angles:
+                req_set = {str(a) for a in req_angles}
+                angles = [a for a in all_angles if a[0] in req_set]
+            else:
+                angles = all_angles
+            if not angles:
+                (INPUT_DIR / staged_fn).unlink(missing_ok=True)
+                return self._send_json({"ok": False, "error": "No valid angles requested"}, 400)
+            if STATE.gen["active"]:
+                # Allow queuing another angle remake onto an active sheet job for this character
+                cur_job = STATE.sheet_jobs.get(aid)
+                if cur_job and cur_job.get("active") and isinstance(cur_job.get("queue"), list):
+                    existing = {a[0] for a in cur_job["queue"]}
+                    added = 0
+                    for ang_tuple in angles:
+                        if ang_tuple[0] not in existing:
+                            cur_job["queue"].append(ang_tuple)
+                            existing.add(ang_tuple[0])
+                            cur_job["total"] = int(cur_job.get("total", 0)) + 1
+                            added += 1
+                    if added:
+                        return self._send_json({"ok": True, "queued": True, "message": f"Queued {added} more angle(s)"})
+                    return self._send_json({"ok": True, "queued": True, "message": "Angle already queued"})
+                return self._send_json({"ok": False, "error": "Another generation is already running"}, 409)
+            total = len(angles)
             STATE.unload_captioner()
             STATE.cancel_gen.clear()
-            STATE.gen.update({"active": True, "progress": 0, "text": "Starting 5-angle Character Sheet...", "batch_idx": 0, "batch_total": 5, "error": None, "is_draft": True, "draft_items": []})
+            queue = list(angles)
+            STATE.sheet_jobs[aid] = {"active": True, "done": 0, "total": total, "current": queue[0][0].replace("_", " "), "current_key": queue[0][0], "queue": queue, "error": None, "updated": int(time.time() * 1000)}
+            STATE.gen.update({"active": True, "progress": 0, "text": f"Sheet 0/{total}: starting...", "batch_idx": 0, "batch_total": total, "error": None, "is_draft": False})
+
             def sheet_worker():
                 t0 = time.perf_counter()
                 try:
                     if not STATE.wait_backend(STATE.cancel_gen.is_set):
                         return
                     base_seed = random.randint(0, 2**32 - 1)
-                    for idx, (ang_name, ang_prompt) in enumerate(angles, 1):
+                    idx = 0
+                    while True:
                         if STATE.cancel_gen.is_set():
                             return
+                        job = STATE.sheet_jobs[aid]
+                        if not job.get("queue"):
+                            break
+                        ang_name, ang_prompt = job["queue"].pop(0)
+                        idx += 1
+                        cur_total = max(idx, int(job.get("total", idx)))
+                        label = ang_name.replace("_", " ")
+                        job.update({"done": idx - 1, "total": cur_total, "current": label, "current_key": ang_name})
                         STATE.gen["batch_idx"] = idx
-                        STATE.gen["text"] = f"Sheet {idx}/5: {ang_name.replace('_', ' ')}..."
-                        STATE.gen["progress"] = int(((idx - 1) / 5) * 100)
+                        STATE.gen["batch_total"] = cur_total
+                        STATE.gen["text"] = f"Sheet {idx}/{cur_total}: {label}..."
+                        STATE.gen["progress"] = int(((idx - 1) / max(1, cur_total)) * 100)
                         w, h = (768, 1024) if ang_name == "full_body" else (768, 768)
-                        body_cfg = {"prompt": ang_prompt, "negative_prompt": "", "mode": "turbo8", "width": w, "height": h, "steps": 8, "cfg": 1.0, "denoise": 0.9, "ref_res": 768}
+                        body_cfg = {"prompt": ang_prompt, "negative_prompt": "phone, smartphone, mirror, held object, props, clutter, room background", "mode": "turbo8", "width": w, "height": h, "steps": 8, "cfg": 1.0, "denoise": 1.0, "ref_res": 768}
                         wf, _, _, _, _ = STATE.build_workflow(body_cfg, base_seed + idx, [staged_fn], f"sheet_{slugify(meta.get('name','char'))}_{ang_name}")
                         res = http_json(f"{STATE.comfy_url}/prompt", {"prompt": wf, "client_id": STATE.client_id}, timeout=30)
                         pid = res["prompt_id"]
@@ -1594,21 +1779,32 @@ class Handler(BaseHTTPRequestHandler):
                                 if imgs:
                                     info = imgs[0]
                                     data = http_bytes(f"{STATE.comfy_url}/view?filename={urllib.parse.quote(info['filename'])}&subfolder={urllib.parse.quote(info.get('subfolder',''))}&type={info.get('type','output')}")
-                                    (STATE.output_dir / info["filename"]).write_bytes(data)
-                                    STATE.gen["last_file"] = info["filename"]
-                                    STATE.gen["draft_items"].append({"file": info["filename"], "seed": base_seed + idx, "label": ang_name.replace("_", " ")})
+                                    sheet_fn = f"sheet_{ang_name}.png"
+                                    (adir / sheet_fn).write_bytes(STATE.maybe_strip_metadata(data))
+                                    cur_meta = load_json(meta_p, meta)
+                                    sheet_map = dict(cur_meta.get("sheet") or {})
+                                    sheet_map[ang_name] = sheet_fn
+                                    cur_meta["sheet"] = sheet_map
+                                    save_json(meta_p, cur_meta)
+                                    job.update({"done": idx, "total": max(idx, int(job.get("total", idx))), "current": label, "updated": int(time.time() * 1000)})
                                 break
                     el = time.perf_counter() - t0
+                    STATE.sheet_jobs[aid].update({"active": False, "current": "Done", "current_key": "", "error": None, "updated": int(time.time() * 1000)})
                     STATE.gen["progress"] = 100
-                    STATE.gen["text"] = f"5-angle Character Sheet complete in {el:.1f}s!"
+                    STATE.gen["text"] = f"Character Sheet complete in {el:.1f}s!"
                 except Exception as exc:
+                    STATE.sheet_jobs[aid].update({"active": False, "current_key": "", "error": str(exc)})
                     STATE.gen["error"] = str(exc)
                     STATE.gen["text"] = f"Sheet error: {exc}"
                 finally:
+                    if STATE.sheet_jobs.get(aid, {}).get("active"):
+                        STATE.sheet_jobs[aid]["active"] = False
+                        STATE.sheet_jobs[aid]["current_key"] = ""
                     STATE.gen["active"] = False
                     (INPUT_DIR / staged_fn).unlink(missing_ok=True)
+
             threading.Thread(target=sheet_worker, daemon=True).start()
-            return self._send_json({"ok": True, "message": "Generating 5-angle Character Sheet..."})
+            return self._send_json({"ok": True, "message": f"Generating {total} variation(s) in background..."})
         if p == "/api/backup/export":
             bdir = ROOT_DIR / "backups"
             bdir.mkdir(parents=True, exist_ok=True)
@@ -1622,12 +1818,214 @@ class Handler(BaseHTTPRequestHandler):
                         if fp.is_file():
                             zf.write(fp, arcname=fp.relative_to(ROOT_DIR).as_posix())
             return self._send_json({"ok": True, "path": str(zpath), "size_mb": round(zpath.stat().st_size / (1024**2), 2)})
+        if p == "/api/library/set_primary":
+            cat = (body.get("category") or "").lower()
+            aid = plain_name(body.get("id"))
+            ref_fn = plain_name(body.get("ref"))
+            adir = LIBRARY_DIR / cat / aid
+            meta_p = adir / "meta.json"
+            if cat not in LIBRARY_CATS or not aid or not meta_p.exists() or not ref_fn:
+                return self._send_json({"ok": False, "error": "Asset or image not found"}, 404)
+            meta = load_json(meta_p, {})
+            refs = list(meta.get("refs") or [])
+            if ref_fn not in refs:
+                # Also allow promoting a saved Character Sheet variation
+                sheet_vals = set((meta.get("sheet") or {}).values())
+                if ref_fn not in sheet_vals or not (adir / ref_fn).is_file():
+                    return self._send_json({"ok": False, "error": "Image not in asset"}, 404)
+            else:
+                refs.remove(ref_fn)
+            refs.insert(0, ref_fn)
+            meta["refs"] = refs
+            save_json(meta_p, meta)
+            return self._send_json({"ok": True, "item": meta})
+        if p in ("/api/library/clean_character", "/api/library/clean_asset"):
+            cat = (body.get("category") or "characters").lower()
+            aid = plain_name(body.get("id"))
+            adir = LIBRARY_DIR / cat / aid
+            meta_p = adir / "meta.json"
+            if cat not in ("characters", "clothing", "items") or not aid or not meta_p.exists():
+                return self._send_json({"ok": False, "error": "Asset not found or cleaning not supported for this category"}, 404)
+            if STATE.gen["active"]:
+                return self._send_json({"ok": False, "error": "Another generation is already running"}, 409)
+            meta = load_json(meta_p, {})
+            refs = list(meta.get("refs") or [])
+            if not refs:
+                return self._send_json({"ok": False, "error": "No reference image on this asset"}, 400)
+            src = adir / refs[0]
+            if not src.is_file():
+                return self._send_json({"ok": False, "error": "Reference image missing on disk"}, 404)
+            staged_fn = f"studio_ref_clean_{int(time.time()*1000)}_{src.name}"
+            shutil.copy2(src, INPUT_DIR / staged_fn)
+            if cat == "clothing":
+                clean_prompt = (
+                    "Clean studio product flat-lay photo of ONLY the clothing/outfit from image 1 centered on a "
+                    "plain neutral light-gray background. No person, no mannequin head, no hands, no face, no "
+                    "props, no room background. Preserve the exact fabric, colors, patterns, and design."
+                )
+                neg_prompt = "person, face, head, hands, body, mirror, phone, room background, clutter"
+            elif cat == "items":
+                clean_prompt = (
+                    "Clean studio product photograph of ONLY the main object/item from image 1 isolated and "
+                    "centered on a plain neutral light-gray background. No hands, no person, no clutter, no room "
+                    "background. Preserve the exact shape, material, colors, and details."
+                )
+                neg_prompt = "person, hands, face, clutter, room background, extra objects"
+            else:
+                clean_prompt = (
+                    "Clean studio head-and-shoulders portrait of the person from image 1 against a plain neutral "
+                    "light-gray studio background. Hands not visible, no phone, no held objects, no mirror, no props, "
+                    "looking calmly toward the camera, soft even studio lighting. Preserve their exact face, eyes, "
+                    "eyebrows, nose, lips, hair, skin tone, and likeness."
+                )
+                neg_prompt = "phone, smartphone, mirror, hand holding object, props, clutter"
+            STATE.unload_captioner()
+            STATE.cancel_gen.clear()
+            STATE.gen.update({"active": True, "progress": 10, "text": f"Cleaning {meta.get('name', aid)}...", "batch_idx": 1, "batch_total": 1, "error": None, "is_draft": False})
+
+            def clean_worker():
+                try:
+                    if not STATE.wait_backend(STATE.cancel_gen.is_set):
+                        return
+                    seed = random.randint(0, 2**32 - 1)
+                    body_cfg = {"prompt": clean_prompt, "negative_prompt": neg_prompt, "mode": "turbo8", "width": 1024, "height": 1024, "steps": 8, "cfg": 1.0, "denoise": 1.0, "ref_res": 1024}
+                    wf, _, _, _, _ = STATE.build_workflow(body_cfg, seed, [staged_fn], f"clean_{slugify(meta.get('name', 'char'))}")
+                    res = http_json(f"{STATE.comfy_url}/prompt", {"prompt": wf, "client_id": STATE.client_id}, timeout=30)
+                    pid = res["prompt_id"]
+                    while True:
+                        if STATE.cancel_gen.is_set():
+                            return
+                        time.sleep(0.9)
+                        hist = http_json(f"{STATE.comfy_url}/history/{pid}", timeout=10)
+                        if pid in hist:
+                            entry = hist[pid]
+                            if (entry.get("status") or {}).get("status_str") == "error":
+                                raise RuntimeError(comfy_error(entry["status"]))
+                            imgs = ((entry.get("outputs") or {}).get("12") or {}).get("images") or []
+                            if imgs:
+                                info = imgs[0]
+                                data = http_bytes(f"{STATE.comfy_url}/view?filename={urllib.parse.quote(info['filename'])}&subfolder={urllib.parse.quote(info.get('subfolder',''))}&type={info.get('type','output')}")
+                                clean_fn = f"ref_clean_{int(time.time())}.png"
+                                (adir / clean_fn).write_bytes(STATE.maybe_strip_metadata(data))
+                                new_refs = [clean_fn] + [r for r in refs if r != clean_fn]
+                                meta["refs"] = new_refs
+                                save_json(meta_p, meta)
+                                STATE.gen["progress"] = 100
+                                STATE.gen["text"] = f"Cleaned portrait saved for {meta.get('name', aid)}!"
+                            break
+                except Exception as exc:
+                    STATE.gen["error"] = str(exc)
+                    STATE.gen["text"] = f"Clean error: {exc}"
+                finally:
+                    STATE.gen["active"] = False
+                    (INPUT_DIR / staged_fn).unlink(missing_ok=True)
+
+            threading.Thread(target=clean_worker, daemon=True).start()
+            return self._send_json({"ok": True, "message": f"Cleaning portrait for {meta.get('name', aid)}..."})
         if p == "/api/library/delete":
             cat = (body.get("category") or "").lower()
             aid = plain_name(body.get("id"))
             if cat in LIBRARY_CATS and aid:
                 shutil.rmtree(LIBRARY_DIR / cat / aid, ignore_errors=True)
             return self._send_json({"ok": True})
+        if p == "/api/library/import":
+            import io
+            data_url = body.get("data_url", "")
+            if "," not in data_url:
+                return self._send_json({"ok": False, "error": "Invalid zip payload"}, 400)
+            try:
+                raw = base64.b64decode(data_url.split(",", 1)[1])
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": f"Could not decode file: {exc}"}, 400)
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                    # Group valid entries by (category, orig_asset_id)
+                    grouped: dict[tuple[str, str], list[tuple[zipfile.ZipInfo, str]]] = {}
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        norm = info.filename.replace("\\", "/").lstrip("/")
+                        parts = [pt for pt in norm.split("/") if pt and pt != "."]
+                        if any(pt == ".." for pt in parts):
+                            continue
+                        # Support both library/<cat>/<id>/<file> and <cat>/<id>/<file>
+                        if len(parts) >= 4 and parts[0] == "library" and parts[1] in LIBRARY_CATS:
+                            cat, aid, rel = parts[1], plain_name(parts[2]), "/".join(parts[3:])
+                        elif len(parts) >= 3 and parts[0] in LIBRARY_CATS:
+                            cat, aid, rel = parts[0], plain_name(parts[1]), "/".join(parts[2:])
+                        else:
+                            continue
+                        if not aid or not rel or ".." in rel.split("/"):
+                            continue
+                        grouped.setdefault((cat, aid), []).append((info, rel))
+                    if not grouped:
+                        return self._send_json({"ok": False, "error": "No valid Lumira library assets found in this .zip"}, 400)
+                    imported = 0
+                    for (cat, orig_id), entries in grouped.items():
+                        target_id = orig_id
+                        target_dir = LIBRARY_DIR / cat / target_id
+                        if target_dir.exists():
+                            target_id = f"{orig_id}_imp_{int(time.time() * 1000) % 100000}"
+                            target_dir = LIBRARY_DIR / cat / target_id
+                        target_dir.mkdir(parents=True, exist_ok=True)
+                        for info, rel in entries:
+                            dest = (target_dir / rel).resolve()
+                            if not str(dest).startswith(str(target_dir.resolve())):
+                                continue
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(zf.read(info))
+                        meta_p = target_dir / "meta.json"
+                        if meta_p.exists():
+                            meta = load_json(meta_p, {})
+                            meta["id"] = target_id
+                            meta["category"] = cat
+                            save_json(meta_p, meta)
+                        imported += 1
+                    return self._send_json({"ok": True, "imported": imported})
+            except zipfile.BadZipFile:
+                return self._send_json({"ok": False, "error": "Selected file is not a valid .zip archive"}, 400)
+            except Exception as exc:
+                return self._send_json({"ok": False, "error": str(exc)}, 500)
+        if p == "/api/nuke":
+            include_lib = bool(body.get("include_library", False))
+            removed = 0
+            lib_removed = 0
+            out_dir = STATE.output_dir
+            if out_dir.exists():
+                for fp in list(out_dir.iterdir()):
+                    if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS:
+                        try:
+                            fp.unlink(missing_ok=True)
+                            removed += 1
+                        except OSError:
+                            pass
+            # Also clear any stray creation copies inside default OUTPUT_DIR if user switched output_dir
+            if OUTPUT_DIR.exists() and OUTPUT_DIR.resolve() != out_dir.resolve():
+                for fp in list(OUTPUT_DIR.iterdir()):
+                    if fp.is_file() and fp.suffix.lower() in IMAGE_EXTS:
+                        try:
+                            fp.unlink(missing_ok=True)
+                            removed += 1
+                        except OSError:
+                            pass
+            # Clear temporary reference copies in INPUT_DIR
+            for fp in list(INPUT_DIR.glob("studio_ref_*")):
+                try:
+                    fp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if include_lib and LIBRARY_DIR.exists():
+                for c in LIBRARY_CATS:
+                    cdir = LIBRARY_DIR / c
+                    if cdir.exists():
+                        for sub in list(cdir.iterdir()):
+                            if sub.is_dir():
+                                shutil.rmtree(sub, ignore_errors=True)
+                                lib_removed += 1
+            save_json(FAVORITES_FILE, [])
+            STATE.gen["last_file"] = None
+            STATE.gen["draft_items"] = []
+            return self._send_json({"ok": True, "removed": removed, "library_removed": lib_removed})
         if p == "/api/favorites/toggle":
             name = body.get("name", "")
             favs = load_json(FAVORITES_FILE, [])

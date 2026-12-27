@@ -44,22 +44,54 @@ def load_joycaption(hub_dir: Path, model_id: str):
     return processor, model
 
 
-def infer_joycaption(processor, model, image_path: str) -> str:
+MODE_INSTRUCTIONS = {
+    "general": (
+        "Write a detailed, straightforward descriptive prompt for this image suitable for "
+        "reproducing it in a text-to-image model. Include subject, pose, expression, clothing, "
+        "setting, lighting, camera angle, colors, and style. Output only the prompt."
+    ),
+    "character": (
+        "Describe ONLY the person's permanent physical appearance for character consistency: "
+        "face shape, eyes, eyebrows, nose, lips, skin tone, hair color, hairstyle, length, "
+        "facial hair, build, and distinctive features like freckles or tattoos. "
+        "DO NOT mention their pose, camera angle, phone, held objects, mirror, clothing, "
+        "background, room, or lighting. Output only the concise character description."
+    ),
+    "scene": (
+        "Describe ONLY the scene, pose, action, body position, hand gestures, camera angle, framing, "
+        "foreground props (such as a podium, microphone, desk, or chair), background environment, lighting, "
+        "and color palette so a completely different person can be placed into this exact moment. "
+        "Refer to the person generically as 'the subject' and DO NOT describe their face, age, gender, "
+        "hair, skin tone, or identity. Output only the scene description."
+    ),
+    "clothing": (
+        "Describe ONLY the clothing, outfit, fabrics, colors, patterns, fit, accessories, and footwear. "
+        "DO NOT describe the person wearing it, their face, body, hair, pose, or the background. "
+        "Output only the outfit description."
+    ),
+    "item": (
+        "Describe ONLY the main object, prop, or item: its shape, material, colors, textures, "
+        "size, and distinctive details. DO NOT describe any person, hands, or background. "
+        "Output only the item description."
+    ),
+    "environment": (
+        "Describe ONLY the background environment, location, architecture, scenery, weather, "
+        "time of day, lighting, and atmosphere. DO NOT describe any person or foreground character. "
+        "Output only the environment description."
+    ),
+}
+
+
+def infer_joycaption(processor, model, image_path: str, mode: str = "general") -> str:
     import torch
     from PIL import Image
 
     print("STATUS: Analyzing image with JoyCaption...", flush=True)
     image = Image.open(image_path).convert("RGB")
+    instruction = MODE_INSTRUCTIONS.get(mode, MODE_INSTRUCTIONS["general"])
     convo = [
         {"role": "system", "content": "You are a helpful image captioner."},
-        {
-            "role": "user",
-            "content": (
-                "Write a detailed, straightforward descriptive prompt for this image suitable for "
-                "reproducing it in a text-to-image model. Include subject, pose, expression, clothing, "
-                "setting, lighting, camera angle, colors, and style. Output only the prompt."
-            ),
-        },
+        {"role": "user", "content": instruction},
     ]
     convo_string = processor.apply_chat_template(convo, tokenize=False, add_generation_prompt=True)
     device = pick_device()
@@ -107,6 +139,7 @@ def main():
     parser.add_argument("--image", default="")
     parser.add_argument("--cache-dir", required=True)
     parser.add_argument("--engine", default="joycaption", choices=["joycaption", "florence"])
+    parser.add_argument("--mode", default="general", choices=["general", "character", "scene", "clothing", "item", "environment"])
     parser.add_argument("--serve", action="store_true", help="Keep model warm in VRAM reading JSON requests from stdin")
     args = parser.parse_args()
 
@@ -120,10 +153,10 @@ def main():
     try:
         if args.engine == "florence":
             bundle = load_florence(hub_dir, "microsoft/Florence-2-large")
-            run_fn = lambda img: infer_florence(bundle, img)
+            run_fn = lambda img, mode="general": infer_florence(bundle, img)
         else:
             proc, mod = load_joycaption(hub_dir, "heavlav/llama-joycaption-beta-one-hf-llava-4bit")
-            run_fn = lambda img: infer_joycaption(proc, mod, img)
+            run_fn = lambda img, mode="general": infer_joycaption(proc, mod, img, mode=mode)
 
         if args.serve:
             print("READY", flush=True)
@@ -135,12 +168,12 @@ def main():
                     break
                 try:
                     req = json.loads(line)
-                    cap = run_fn(req["image"])
+                    cap = run_fn(req["image"], req.get("mode", "general"))
                     print(f"RESULT:{json.dumps({'ok': True, 'prompt': cap})}", flush=True)
                 except Exception as exc:
                     print(f"RESULT:{json.dumps({'ok': False, 'error': str(exc)})}", flush=True)
         else:
-            cap = run_fn(args.image)
+            cap = run_fn(args.image, args.mode)
             print(f"RESULT:{cap}", flush=True)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr, flush=True)

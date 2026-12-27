@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lumira Studio — Portable AI Image Engine</title>
   <link rel="icon" href="/static/icon.png" type="image/png" />
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v=3" />
 </head>
 <body>
   <div id="drop-overlay" class="drop-overlay hidden">
@@ -24,6 +24,10 @@
     <button class="rail-btn active" data-view="studio" title="Create & Preview">
       <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.7l-5 4 1.8 6.3L12 17.4 7.2 21 9 14.7l-5-4 6.1-1.9z"/></svg>
       <span>Create</span>
+    </button>
+    <button class="rail-btn" data-view="compose" title="Compose — Combine up to 4 Library assets by strict role">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M17 13v8M13 17h8"/></svg>
+      <span>Compose</span>
     </button>
     <button class="rail-btn" data-view="gallery" title="Gallery — Browse all outputs">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -184,9 +188,17 @@
             </div>
             <div class="insp-btn-row">
               <button class="btn-mini" id="btn-add-ref" title="Browse reference image(s)">+ Add</button>
-              <button class="btn-mini" id="btn-ref-lib" title="Jump to Asset Library to pick a Character, Clothing, Item, or Environment">Library</button>
+              <button class="btn-mini" id="btn-ref-lib" title="Jump to Asset Library to pick a Character, Scene, Clothing, Item, or Environment">Library</button>
               <button class="btn-mini purple" id="btn-extract" title="Extract detailed uncensored reproduction prompt locally (JoyCaption Beta One 4-bit or Florence-2-large)">🔍 Extract</button>
               <button class="btn-mini" id="btn-clear-ref" title="Clear all reference images">Clear</button>
+            </div>
+            <div id="scene-fidelity-wrap" class="hidden" style="margin-top:6px;">
+              <label class="field-lbl" title="How strictly to match the saved Scene reference's pose, framing, and background">Scene Fidelity</label>
+              <div class="pill-group" id="scene-fidelity-group">
+                <button class="chip" data-fid="strict">Exact Match</button>
+                <button class="chip active" data-fid="balanced">Balanced</button>
+                <button class="chip" data-fid="loose">Loose</button>
+              </div>
             </div>
             <input type="file" id="ref-file-input" accept="image/*" multiple hidden />
           </div>
@@ -260,6 +272,41 @@
       </div>
     </main>
 
+    <!-- VIEW: COMPOSE (4-slot strict-role Library combiner) -->
+    <main class="view" id="view-compose">
+      <div class="page-head">
+        <div>
+          <h1>Compose</h1>
+          <div class="muted small">Pick up to 4 saved assets. Even if you use the same photo in two categories, Lumira strictly extracts only each slot's role.</div>
+        </div>
+        <div class="page-tools">
+          <button class="btn-ghost" id="btn-comp-clear">Clear Slots</button>
+          <button class="btn-enhance" id="btn-comp-load" title="Send all selected assets & prompt into the Create tab">Send to Create</button>
+          <button class="btn-generate" id="btn-comp-generate" title="Stage all slots, build prompt, and start generating immediately">Generate Composition</button>
+        </div>
+      </div>
+
+      <div class="comp-slots-grid" id="comp-slots"></div>
+
+      <div class="insp-card comp-prompt-card">
+        <div class="comp-controls-row">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="insp-title" style="margin:0;">Scene Fidelity</span>
+            <div class="pill-group" id="comp-fidelity-group">
+              <button class="chip" data-fid="strict">Exact Match</button>
+              <button class="chip active" data-fid="balanced">Balanced</button>
+              <button class="chip" data-fid="loose">Loose</button>
+            </div>
+          </div>
+          <span class="muted small" id="comp-ratio-badge">Ratio: Auto</span>
+        </div>
+        <label class="field-lbl">Extra Details / Action (optional)</label>
+        <input id="comp-extra" type="text" placeholder="e.g. smiling warmly, dramatic rim lighting, shallow depth of field..." />
+        <label class="field-lbl">Role-Isolated Combine Prompt (auto-generated — editable)</label>
+        <textarea id="comp-prompt" rows="4" placeholder="Pick at least one asset above to generate the role-strict combine prompt..."></textarea>
+      </div>
+    </main>
+
     <!-- VIEW: GALLERY -->
     <main class="view" id="view-gallery">
       <div class="page-head">
@@ -287,18 +334,23 @@
         <h1>Asset Library</h1>
         <div class="page-tools">
           <input id="lib-search" type="text" placeholder="Search assets..." />
+          <button class="btn-ghost" id="btn-lib-export" title="Export the whole Asset Library or a single category as a portable .zip">⤓ Export</button>
+          <button class="btn-ghost" id="btn-lib-import" title="Import a Lumira Library .zip directly into your Library">⤒ Import</button>
           <button class="btn-mini purple" id="btn-lib-save-refs" title="Save your current Reference Strip image(s) into the Library">＋ Save Current Refs</button>
           <button class="btn-ghost" id="btn-lib-upload" title="Upload an image from disk into the Library">＋ Upload Image</button>
           <input type="file" id="lib-file-input" accept="image/*" hidden />
+          <input type="file" id="lib-import-input" accept=".zip,application/zip" hidden />
         </div>
       </div>
-      <div class="pill-group" id="lib-cat-group" style="padding:0 20px 12px;">
+      <div class="pill-group" id="lib-cat-group" style="padding:0 20px 8px;">
         <button class="chip active" data-cat="all">All</button>
         <button class="chip" data-cat="characters">👤 Characters</button>
+        <button class="chip" data-cat="scenes">🎬 Scenes</button>
         <button class="chip" data-cat="clothing">👕 Clothing</button>
         <button class="chip" data-cat="items">🎒 Items</button>
         <button class="chip" data-cat="environments">🏞 Environments</button>
       </div>
+      <div class="pill-group hidden" id="lib-tags-bar" style="padding:0 20px 10px;"></div>
       <div class="gallery-grid" id="library-grid"></div>
     </main>
 
@@ -367,6 +419,9 @@
           <input id="set-port" type="number" value="8188" />
           <div class="muted small" style="margin:6px 0;">100% self-contained: <strong>Extract</strong> runs locally inside <code>models/captioners/</code> and <strong>Enhance</strong> runs offline. No external servers needed.</div>
           <label class="chk"><input type="checkbox" id="set-start-empty" /> Always start with an empty stage (hide last generation on launch)</label>
+          <label class="chk"><input type="checkbox" id="set-confirm-del-lib" checked /> Ask for confirmation before deleting assets from Library</label>
+          <label class="chk"><input type="checkbox" id="set-confirm-del-gal" checked /> Ask for confirmation before deleting images from Gallery</label>
+          <label class="chk"><input type="checkbox" id="set-strip-meta" /> Strip metadata on save (clean PNGs without embedded prompts/seeds/ref names)</label>
           <label class="chk"><input type="checkbox" id="set-warm" /> Keep JoyCaption warm in VRAM (faster batch Extract; auto-unloads before Generate)</label>
           <label class="chk"><input type="checkbox" id="set-clean-drafts" /> Auto-delete unpicked Draft 4× previews when promoting one</label>
           <label class="chk"><input type="checkbox" id="set-slug" /> Include prompt slug in output filenames</label>
@@ -382,6 +437,11 @@
           <div class="insp-title">Portable Diagnostics</div>
           <div id="diag-box" class="diag-box">Click Refresh to inspect portable disk usage.</div>
           <button class="btn-ghost" id="btn-diag-refresh" style="margin-top:10px;">Refresh Diagnostics</button>
+        </div>
+        <div class="insp-card danger-card">
+          <div class="insp-title" style="color:#fb7185;">Danger Zone</div>
+          <div class="muted small">Permanently delete <strong>all generated creations</strong> from every output folder (and clear Favorites &amp; temp refs). Your models, presets, and Library assets are untouched.</div>
+          <button class="btn-nuke" id="btn-nuke-open" style="margin-top:8px;">☢ NUKE EVERYTHING</button>
         </div>
       </div>
     </main>
@@ -451,6 +511,7 @@
       <label class="field-lbl">Category</label>
       <select id="lib-cat">
         <option value="characters">👤 Character</option>
+        <option value="scenes">🎬 Scene (Pose, Framing &amp; Setting)</option>
         <option value="clothing">👕 Clothing / Outfit</option>
         <option value="items">🎒 Item / Prop</option>
         <option value="environments">🏞 Environment / Background</option>
@@ -460,6 +521,19 @@
         <button class="btn-mini purple" id="btn-lib-describe" title="Auto-write description using JoyCaption Beta One (or Florence-2)">🔍 Describe</button>
       </div>
       <textarea id="lib-desc" rows="3" placeholder="e.g. young woman with wavy brown hair, hazel eyes, freckles, natural warm smile"></textarea>
+      <div id="lib-clean-hint" class="clean-hint hidden">
+        <span>⚠ Detected selfie/phone/mirror/prop words — consider enabling <strong>Clean portrait</strong> so it doesn't carry over to future creations.</span>
+      </div>
+      <label class="field-lbl" style="margin-top:6px;">Tags (optional, comma-separated)</label>
+      <input id="lib-tags" type="text" placeholder="e.g. studio, outdoor, portrait, summer" />
+      <label class="chk" id="lib-clean-wrap" style="margin-top:8px;">
+        <input type="checkbox" id="lib-clean-on-save" />
+        <span><strong>Clean portrait on save</strong> (remove phones, mirrors &amp; held objects)</span>
+      </label>
+      <div id="lib-edit-refs-wrap" class="hidden" style="margin-top:10px;">
+        <label class="field-lbl">Saved Images (click to set as primary)</label>
+        <div id="lib-edit-refs" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+      </div>
       <div class="modal-foot">
         <span class="muted small">Stored in Lumira's library folder</span>
         <div style="display:flex;gap:8px;">
@@ -470,6 +544,229 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <!-- Prettier Drag-and-Drop Creation Metadata Modal -->
+  <div id="meta-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:540px;">
+      <div class="modal-head">
+        <div>
+          <h2>Creation Detected</h2>
+          <div class="muted small" id="meta-modal-file">This PNG contains embedded Lumira / ComfyUI settings.</div>
+        </div>
+        <button class="btn-mini" id="btn-meta-close">✕</button>
+      </div>
+      <div class="meta-preview-row">
+        <img id="meta-modal-thumb" class="meta-thumb" alt="Dropped image preview" />
+        <div class="meta-info">
+          <div class="meta-prompt" id="meta-modal-prompt"></div>
+          <div class="meta-pills" id="meta-modal-pills"></div>
+        </div>
+      </div>
+      <div class="meta-choice-grid">
+        <button class="meta-choice primary" id="btn-meta-restore">
+          <span class="meta-choice-icon">↺</span>
+          <span class="meta-choice-title">Restore Prompt &amp; Seed</span>
+          <span class="meta-choice-sub">Load its prompt, negative prompt, seed, steps &amp; CFG</span>
+        </button>
+        <button class="meta-choice" id="btn-meta-ref">
+          <span class="meta-choice-icon">🖼</span>
+          <span class="meta-choice-title">Add as Reference (I2I)</span>
+          <span class="meta-choice-sub">Keep this image in the Reference Strip to edit or combine</span>
+        </button>
+      </div>
+      <div class="modal-foot" style="justify-content:flex-end;">
+        <button class="btn-ghost" id="btn-meta-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gallery Delete Confirmation Modal -->
+  <div id="del-gal-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:420px;">
+      <div class="modal-head">
+        <div>
+          <h2>Delete from Gallery?</h2>
+          <div class="muted small" id="del-gal-sub">This permanently deletes the image from disk.</div>
+        </div>
+        <button class="btn-mini" id="btn-del-gal-close">✕</button>
+      </div>
+      <label class="chk" style="margin-top:14px;">
+        <input type="checkbox" id="del-gal-dont-ask" />
+        <span>Don't ask for confirmation again</span>
+      </label>
+      <div class="muted small" style="margin-top:4px;margin-left:22px;">You can re-enable this later in Settings.</div>
+      <div class="modal-foot" style="justify-content:flex-end;gap:8px;">
+        <button class="btn-ghost" id="btn-del-gal-cancel">Cancel</button>
+        <button class="btn-nuke" id="btn-del-gal-confirm" style="padding:7px 16px;">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Library Delete Confirmation Modal -->
+  <div id="del-lib-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:420px;">
+      <div class="modal-head">
+        <div>
+          <h2>Delete from Library?</h2>
+          <div class="muted small" id="del-lib-sub">This permanently removes the saved asset from disk.</div>
+        </div>
+        <button class="btn-mini" id="btn-del-lib-close">✕</button>
+      </div>
+      <label class="chk" style="margin-top:14px;">
+        <input type="checkbox" id="del-lib-dont-ask" />
+        <span>Don't ask for confirmation again</span>
+      </label>
+      <div class="muted small" style="margin-top:4px;margin-left:22px;">You can re-enable this later in Settings.</div>
+      <div class="modal-foot" style="justify-content:flex-end;gap:8px;">
+        <button class="btn-ghost" id="btn-del-lib-cancel">Cancel</button>
+        <button class="btn-nuke" id="btn-del-lib-confirm" style="padding:7px 16px;">Delete Asset</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Composer Asset Picker Modal -->
+  <div id="comp-picker-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:760px;">
+      <div class="modal-head">
+        <div>
+          <h2 id="comp-picker-title">Pick Asset for Slot</h2>
+          <div class="muted small">Each category strictly controls what part of the image is used.</div>
+        </div>
+        <button class="btn-mini" id="btn-comp-picker-close">✕</button>
+      </div>
+      <div class="pill-group" id="comp-picker-cats" style="margin:10px 0;">
+        <button class="chip active" data-cat="all">All</button>
+        <button class="chip" data-cat="characters">👤 Characters</button>
+        <button class="chip" data-cat="scenes">🎬 Scenes</button>
+        <button class="chip" data-cat="clothing">👕 Clothing</button>
+        <button class="chip" data-cat="items">🎒 Items</button>
+        <button class="chip" data-cat="environments">🏞 Environments</button>
+      </div>
+      <input id="comp-picker-search" type="text" placeholder="Search assets..." style="margin-bottom:10px;" />
+      <div class="gallery-grid comp-picker-grid" id="comp-picker-grid"></div>
+    </div>
+  </div>
+
+  <!-- NUKE EVERYTHING Countdown Confirmation Modal -->
+  <div id="nuke-modal" class="modal-backdrop hidden">
+    <div class="modal-card nuke-card" style="width:460px;">
+      <div class="modal-head">
+        <div>
+          <h2 style="color:#fb7185;">☢ NUKE ALL CREATIONS?</h2>
+          <div class="muted small">This action is irreversible.</div>
+        </div>
+        <button class="btn-mini" id="btn-nuke-close">✕</button>
+      </div>
+      <div class="nuke-warning">
+        This will permanently delete <strong>every generated image</strong> from your output folders, clear your Favorites list, and wipe temporary reference copies.
+        <label class="chk" style="margin-top:10px;color:#fecdd3;">
+          <input type="checkbox" id="nuke-include-lib" />
+          <span><strong>Also delete all Asset Library content</strong> (Characters, Scenes, Clothing, Items, Environments)</span>
+        </label>
+        <div style="margin-top:8px;color:#cbd5e1;" id="nuke-safe-note">Models, presets, and Asset Library items will <strong>not</strong> be deleted.</div>
+      </div>
+      <div class="modal-foot" style="justify-content:flex-end;gap:8px;">
+        <button class="btn-ghost" id="btn-nuke-cancel">Cancel</button>
+        <button class="btn-nuke" id="btn-nuke-confirm" disabled>Delete Everything (5)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Asset Library Modal -->
+  <div id="lib-export-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:420px;">
+      <div class="modal-head">
+        <div>
+          <h2>Export Asset Library</h2>
+          <div class="muted small">Download a portable .zip archive to share or back up.</div>
+        </div>
+        <button class="btn-mini" id="btn-lib-exp-close">✕</button>
+      </div>
+      <label class="field-lbl" style="margin-top:12px;">What to export</label>
+      <select id="lib-export-cat">
+        <option value="all">📦 Whole Library (All 5 Categories)</option>
+        <option value="characters">👤 Characters only</option>
+        <option value="scenes">🎬 Scenes only</option>
+        <option value="clothing">👕 Clothing only</option>
+        <option value="items">🎒 Items only</option>
+        <option value="environments">🏞 Environments only</option>
+      </select>
+      <div class="modal-foot" style="justify-content:flex-end;gap:8px;">
+        <button class="btn-ghost" id="btn-lib-exp-cancel">Cancel</button>
+        <button class="btn-generate" id="btn-lib-exp-go">⤓ Export .zip</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gallery Right-Click Context Menu -->
+  <div id="gal-ctx-menu" class="ctx-menu hidden">
+    <div class="ctx-title">Add to Library as…</div>
+    <button class="ctx-item" data-cat="characters">👤 Character</button>
+    <button class="ctx-item" data-cat="scenes">🎬 Scene</button>
+    <button class="ctx-item" data-cat="clothing">👕 Clothing</button>
+    <button class="ctx-item" data-cat="items">🎒 Item</button>
+    <button class="ctx-item" data-cat="environments">🏞 Environment</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-action="clean_copy">🧹 Save Clean Copy (no metadata)</button>
+  </div>
+
+  <!-- Character Sheet Variations Modal -->
+  <div id="sheet-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:920px;">
+      <div class="modal-head">
+        <div>
+          <h2 id="sheet-modal-title">Character Variations</h2>
+          <div class="muted small" id="sheet-modal-sub">Preview all 5 angles, pick the default reference, or remake any single angle.</div>
+        </div>
+        <button class="btn-mini" id="btn-sheet-close">✕</button>
+      </div>
+      <div id="sheet-modal-prog-wrap" class="hidden" style="margin-top:10px;">
+        <div class="prog-track"><div class="prog-fill" id="sheet-modal-prog-fill" style="width:0%"></div></div>
+        <div class="muted small" id="sheet-modal-prog-text" style="margin-top:4px;"></div>
+      </div>
+      <div class="sheet-grid" id="sheet-modal-grid"></div>
+      <div class="modal-foot">
+        <span class="muted small" id="sheet-modal-status"></span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-enhance" id="btn-sheet-remake-all">↻ Remake All 5</button>
+          <button class="btn-ghost" id="btn-sheet-done">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Dark Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:420px;">
+      <div class="modal-head">
+        <div>
+          <h2 id="confirm-modal-title">Confirm Action</h2>
+          <div class="muted small" id="confirm-modal-msg">Are you sure?</div>
+        </div>
+        <button class="btn-mini" id="btn-confirm-close">✕</button>
+      </div>
+      <div class="modal-foot" style="justify-content:flex-end;gap:8px;">
+        <button class="btn-ghost" id="btn-confirm-cancel">Cancel</button>
+        <button class="btn-generate" id="btn-confirm-ok">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Size Lightbox Viewer -->
+  <div id="lightbox-modal" class="modal-backdrop hidden" style="z-index:960;">
+    <button class="lb-nav lb-prev" id="btn-lb-prev" title="Previous">‹</button>
+    <div class="lb-body">
+      <img id="lb-img" alt="Full size preview" />
+      <div class="lb-bar">
+        <span id="lb-label" class="small"></span>
+        <button class="btn-mini" id="btn-lb-close">Close</button>
+      </div>
+    </div>
+    <button class="lb-nav lb-next" id="btn-lb-next" title="Next">›</button>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-wrap" class="toast-wrap"></div>
+
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>
