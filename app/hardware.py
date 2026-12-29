@@ -76,8 +76,9 @@ def _query_amd_linux():
             if out:
                 data = json.loads(out)
                 best = None
-                for key in sorted(data.keys()):
-                    card = data.get(key)
+                best_idx = 0
+                for idx_key in sorted(data.keys()):
+                    card = data.get(idx_key)
                     if not isinstance(card, dict):
                         continue
                     total_b = float(card.get("VRAM Total Memory (B)") or 0)
@@ -99,6 +100,8 @@ def _query_amd_linux():
                     # Prefer the card with the largest VRAM so a Ryzen iGPU never hides a discrete Radeon.
                     if best is None or cand[1] > best[1]:
                         best = cand
+                        m = re.search(r"(\d+)$", str(idx_key))
+                        best_idx = int(m.group(1)) if m else 0
                 if best is not None:
                     return best
         except Exception:
@@ -207,10 +210,73 @@ def amd_hsa_override() -> str:
     return _HSA_GFX_OVERRIDES.get(amd_gfx_target(), "")
 
 
+def amd_discrete_index() -> str:
+    """Returns the card index string (e.g. '1') for the largest-VRAM AMD GPU on Linux multi-GPU setups."""
+    if IS_MAC or IS_WINDOWS:
+        return ""
+    smi = _find_rocm_smi()
+    if not smi:
+        return ""
+    try:
+        out = subprocess.check_output(
+            [smi, "--showmeminfo", "vram", "--json"],
+            text=True, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+        ).strip()
+        if not out:
+            return ""
+        data = json.loads(out)
+        cards = []
+        for k in sorted(data.keys()):
+            c = data.get(k)
+            if not isinstance(c, dict):
+                continue
+            total_b = float(c.get("VRAM Total Memory (B)") or 0)
+            m = re.search(r"(\d+)$", str(k))
+            if m:
+                cards.append((int(m.group(1)), total_b))
+        if len(cards) > 1:
+            best_idx = max(cards, key=lambda x: x[1])[0]
+            return str(best_idx)
+    except Exception:
+        pass
+    return ""
+
+
+def linux_gpu_group_warning() -> str:
+    """Warns Linux AMD ROCm users if they are missing the 'render' or 'video' groups."""
+    if IS_MAC or IS_WINDOWS:
+        return ""
+    try:
+        import grp
+        user_gids = set(os.getgroups()) | {os.getgid()}
+        missing = []
+        for gname in ("render", "video"):
+            try:
+                if grp.getgrnam(gname).gr_gid not in user_gids:
+                    missing.append(gname)
+            except KeyError:
+                pass
+        if missing:
+            return (
+                f"AMD ROCm permission notice: your user is not in the {', '.join(missing)} group(s). "
+                "Run: sudo usermod -aG render,video $USER  (then log out & back in)."
+            )
+    except Exception:
+        pass
+    return ""
+
+
 def get_gpu_usage():
     """Returns (used_mib, total_mib, util_pct, temp_c, name, driver) cached for 1s."""
     global _gpu_cache, _vendor_cache
     if IS_MAC:
+        chip = apple_chip()
+        ram = ram_bytes()
+        if chip and ram:
+            used_mib = int(round(ram[0] / (1024**2)))
+            total_mib = int(round(ram[1] / (1024**2)))
+            pct = int(round(ram[0] / max(1, ram[1]) * 100))
+            return used_mib, total_mib, pct, 0, chip, "MPS"
         return None
     if time.monotonic() - _gpu_cache[0] > 1.0:
         nv = _query_nvidia()
@@ -330,6 +396,10 @@ def check_environment(root_dir: Path, models_dir: Path) -> list[str]:
         notices.append(problem)
     elif gpu and 0 < gpu[1] < 8000:
         notices.append(f"Detected {gpu[4]} ({gpu[1]} MiB VRAM). Smaller resolutions or quantized models are recommended.")
+    if not IS_MAC and not IS_WINDOWS and gpu_vendor() == "amd":
+        gw = linux_gpu_group_warning()
+        if gw:
+            notices.append(gw)
     if is_fat32(root_dir):
         notices.append("This drive is FAT32, which cannot hold the main models. Format it as exFAT.")
 

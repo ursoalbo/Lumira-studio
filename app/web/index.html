@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lumira Studio — Portable AI Image Engine</title>
   <link rel="icon" href="/static/icon.png" type="image/png" />
-  <link rel="stylesheet" href="/static/style.css?v=3" />
+  <link rel="stylesheet" href="/static/style.css?v=4" />
 </head>
 <body>
   <div id="drop-overlay" class="drop-overlay hidden">
@@ -195,8 +195,8 @@
             <div id="scene-fidelity-wrap" class="hidden" style="margin-top:6px;">
               <label class="field-lbl" title="How strictly to match the saved Scene reference's pose, framing, and background">Scene Fidelity</label>
               <div class="pill-group" id="scene-fidelity-group">
-                <button class="chip" data-fid="strict">Exact Match</button>
-                <button class="chip active" data-fid="balanced">Balanced</button>
+                <button class="chip active" data-fid="strict">Exact Match</button>
+                <button class="chip" data-fid="balanced">Balanced</button>
                 <button class="chip" data-fid="loose">Loose</button>
               </div>
             </div>
@@ -290,13 +290,19 @@
 
       <div class="insp-card comp-prompt-card">
         <div class="comp-controls-row">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="insp-title" style="margin:0;">Scene Fidelity</span>
-            <div class="pill-group" id="comp-fidelity-group">
-              <button class="chip" data-fid="strict">Exact Match</button>
-              <button class="chip active" data-fid="balanced">Balanced</button>
-              <button class="chip" data-fid="loose">Loose</button>
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="insp-title" style="margin:0;">Scene Fidelity</span>
+              <div class="pill-group" id="comp-fidelity-group">
+                <button class="chip active" data-fid="strict">Exact Match</button>
+                <button class="chip" data-fid="balanced">Balanced</button>
+                <button class="chip" data-fid="loose">Loose</button>
+              </div>
             </div>
+            <label class="chk" style="margin:0;" title="Keep Scene photo as a thumbnail only and send ONLY your Character + the ultra-detailed Scene Blueprint prompt (prevents competing faces)">
+              <input type="checkbox" id="comp-blueprint-mode" checked />
+              <span>Blueprint Mode <span class="muted small">(recommended — Scene as thumbnail only)</span></span>
+            </label>
           </div>
           <span class="muted small" id="comp-ratio-badge">Ratio: Auto</span>
         </div>
@@ -338,7 +344,7 @@
           <button class="btn-ghost" id="btn-lib-import" title="Import a Lumira Library .zip directly into your Library">⤒ Import</button>
           <button class="btn-mini purple" id="btn-lib-save-refs" title="Save your current Reference Strip image(s) into the Library">＋ Save Current Refs</button>
           <button class="btn-ghost" id="btn-lib-upload" title="Upload an image from disk into the Library">＋ Upload Image</button>
-          <input type="file" id="lib-file-input" accept="image/*" hidden />
+          <input type="file" id="lib-file-input" accept="image/*" multiple hidden />
           <input type="file" id="lib-import-input" accept=".zip,application/zip" hidden />
         </div>
       </div>
@@ -351,6 +357,12 @@
         <button class="chip" data-cat="environments">🏞 Environments</button>
       </div>
       <div class="pill-group hidden" id="lib-tags-bar" style="padding:0 20px 10px;"></div>
+      <div class="dl-bar hidden" id="lib-batch-bar">
+        <span id="lib-sel-count">0 selected</span>
+        <button class="btn-mini" id="btn-lib-sel-all">Select All</button>
+        <button class="btn-mini" id="btn-lib-sel-clear">Clear Selection</button>
+        <button class="btn-mini red" id="btn-lib-del-sel">🗑 Delete Selected</button>
+      </div>
       <div class="gallery-grid" id="library-grid"></div>
     </main>
 
@@ -768,6 +780,6 @@
   <!-- Toast Notifications -->
   <div id="toast-wrap" class="toast-wrap"></div>
 
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

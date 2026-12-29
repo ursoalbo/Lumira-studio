@@ -52,6 +52,21 @@ def load_joycaption(hub_dir: Path, model_id: str):
     return processor, model
 
 
+_SCENE_BLUEPRINT_PROMPT = (
+    "Write ONE single, continuous, exhaustive paragraph (NO headings, NO bullet points, NO bold text, NO line breaks) "
+    "describing every minute visual detail of this image so another completely different person can be drawn into this "
+    "exact situation. Refer to the person generically as 'the subject'. Cover every detail of: the exact camera angle, "
+    "height, tilt, shot distance, framing, and lens perspective; the exact body posture, torso orientation, shoulder angles, "
+    "head tilt, gaze direction, leg/foot stance, and exact left and right arm, wrist, hand, and finger positions; the facial "
+    "expression only (never eye color); every single garment, suit, strap, buckle, zipper, seam, fabric, material, color, "
+    "pattern, fit, and accessory worn; every held item, foreground object, or prop, its exact shape, size, color, material, "
+    "texture, and how the subject holds or interacts with it; and the light source direction, softness, highlights, shadows, "
+    "color palette, background environment, and photographic style. "
+    "STRICTLY OMIT permanent identity traits: DO NOT mention eye color, hair color, hairstyle, hair length, facial hair, "
+    "skin tone, freckles, tattoos, scars, birthmarks, age, gender, ethnicity, facial bone structure, or body weight. "
+    "Output only that single dense paragraph."
+)
+
 MODE_INSTRUCTIONS = {
     "general": (
         "Write a detailed, straightforward descriptive prompt for this image suitable for "
@@ -65,13 +80,8 @@ MODE_INSTRUCTIONS = {
         "DO NOT mention their pose, camera angle, phone, held objects, mirror, clothing, "
         "background, room, or lighting. Output only the concise character description."
     ),
-    "scene": (
-        "Describe ONLY the scene, pose, action, body position, hand gestures, camera angle, framing, "
-        "foreground props (such as a podium, microphone, desk, or chair), background environment, lighting, "
-        "and color palette so a completely different person can be placed into this exact moment. "
-        "Refer to the person generically as 'the subject' and DO NOT describe their face, age, gender, "
-        "hair, skin tone, or identity. Output only the scene description."
-    ),
+    "scene": _SCENE_BLUEPRINT_PROMPT,
+    "scene_blueprint": _SCENE_BLUEPRINT_PROMPT,
     "clothing": (
         "Describe ONLY the clothing, outfit, fabrics, colors, patterns, fit, accessories, and footwear. "
         "DO NOT describe the person wearing it, their face, body, hair, pose, or the background. "
@@ -107,8 +117,9 @@ def infer_joycaption(processor, model, image_path: str, mode: str = "general") -
     if "pixel_values" in inputs:
         inputs["pixel_values"] = inputs["pixel_values"].to(torch.bfloat16)
 
+    max_tokens = 560 if mode in ("scene", "scene_blueprint") else 320
     with torch.inference_mode():
-        gen_ids = model.generate(**inputs, max_new_tokens=320, do_sample=True, temperature=0.5, top_p=0.9)[0]
+        gen_ids = model.generate(**inputs, max_new_tokens=max_tokens, do_sample=True, temperature=0.45, top_p=0.9)[0]
     gen_ids = gen_ids[inputs["input_ids"].shape[1]:]
     return processor.tokenizer.decode(gen_ids, skip_special_tokens=True, clean_up_tokenization_spaces=False).strip()
 
@@ -147,7 +158,7 @@ def main():
     parser.add_argument("--image", default="")
     parser.add_argument("--cache-dir", required=True)
     parser.add_argument("--engine", default="joycaption", choices=["joycaption", "florence"])
-    parser.add_argument("--mode", default="general", choices=["general", "character", "scene", "clothing", "item", "environment"])
+    parser.add_argument("--mode", default="general", choices=["general", "character", "scene", "scene_blueprint", "clothing", "item", "environment"])
     parser.add_argument("--serve", action="store_true", help="Keep model warm in VRAM reading JSON requests from stdin")
     args = parser.parse_args()
 
@@ -176,12 +187,12 @@ def main():
                     break
                 try:
                     req = json.loads(line)
-                    cap = run_fn(req["image"], req.get("mode", "general"))
+                    cap = " ".join(run_fn(req["image"], req.get("mode", "general")).split())
                     print(f"RESULT:{json.dumps({'ok': True, 'prompt': cap})}", flush=True)
                 except Exception as exc:
                     print(f"RESULT:{json.dumps({'ok': False, 'error': str(exc)})}", flush=True)
         else:
-            cap = run_fn(args.image, args.mode)
+            cap = " ".join(run_fn(args.image, args.mode).split())
             print(f"RESULT:{cap}", flush=True)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr, flush=True)

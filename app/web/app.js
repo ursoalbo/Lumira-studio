@@ -25,7 +25,7 @@ let state = {
   selectedDraft: null,
   draftRenderedCount: 0,
   startEmptyStage: false,
-  sceneFidelity: "balanced",
+  sceneFidelity: "strict",
   confirmDeleteLibrary: true,
   confirmDeleteGallery: true,
 };
@@ -329,7 +329,7 @@ $("btn-del-preset").onclick = async () => {
 $("btn-start").onclick = async () => {
   setStatus("Starting ComfyUI backend (~20s)...");
   const res = await api("/api/backend/start", { method: "POST", body: "{}" });
-  if (!res.ok) alert(res.message);
+  if (!res.ok) toast(res.message, "err");
 };
 $("btn-stop").onclick = async () => {
   await api("/api/backend/stop", { method: "POST", body: "{}" });
@@ -399,7 +399,53 @@ function orderRefsForQwen(items) {
   return filled;
 }
 
-function buildStrictRolePrompt(items, fid = "balanced", extra = "") {
+function buildStrictRolePrompt(items, fid = "balanced", extra = "", blueprintMode = false) {
+  const filled = items.filter(Boolean);
+  if (!filled.length) return "";
+  const roleOf = (r) => r.role || r.category || "";
+
+  // Blueprint Mode: keep the Scene photo as a thumbnail ONLY — never send it to ComfyUI.
+  // Send ONLY the Character (+ optional Clothing/Item/Env) + the ultra-detailed Scene Blueprint!
+  const sceneOnly = filled.find((r) => roleOf(r) === "scenes");
+  if (blueprintMode && sceneOnly) {
+    const imgRefs = filled.filter((r) => roleOf(r) !== "scenes").map((r, i) => ({ r, num: i + 1 }));
+    const charEntry = imgRefs.find(({ r }) => roleOf(r) === "characters");
+    const envEntry = imgRefs.find(({ r }) => roleOf(r) === "environments");
+    const parts = [];
+    let bp = (sceneOnly.description || "").trim();
+    if (bp && charEntry) {
+      bp = bp.replace(/\bthe subject\b/gi, `the person from image ${charEntry.num}`);
+    }
+    if (charEntry) {
+      const cn = charEntry.num;
+      parts.push(`Photorealistic photo of the person from image ${cn} (preserving their exact face, eyes, hair, skin tone, and likeness; ignore their original outfit, props, pose, mirror, phone, and background from image ${cn}).`);
+      if (bp) {
+        parts.push(bp);
+      } else {
+        parts.push(`Place the person from image ${cn} into the scene "${sceneOnly.name || "described scene"}".`);
+      }
+    } else if (bp) {
+      parts.push(bp);
+    }
+    for (const { r, num } of imgRefs) {
+      const role = roleOf(r);
+      const desc = (r.description || "").trim();
+      const useDesc = r._useDesc !== undefined ? Boolean(r._useDesc) : false;
+      if (role === "clothing") {
+        parts.push(`Dress the person in only the clothing from image ${num}${desc && useDesc ? ` (${desc})` : ""}.`);
+      } else if (role === "items") {
+        parts.push(`Include the item from image ${num}${desc && useDesc ? ` (${desc})` : ""}.`);
+      } else if (role === "environments") {
+        parts.push(`Use only the background environment from image ${num}${desc && useDesc ? ` (${desc})` : ""}.`);
+      }
+    }
+    if (envEntry && !bp.toLowerCase().includes("background")) {
+      parts.push(`Set the scene in the background from image ${envEntry.num}.`);
+    }
+    if (extra && extra.trim()) parts.push(extra.trim());
+    return parts.join(" ");
+  }
+
   const active = orderRefsForQwen(items).map((r, i) => ({ r, num: i + 1 }));
   if (!active.length) return "";
 
@@ -526,7 +572,7 @@ $("btn-meta-restore").onclick = () => {
 };
 $("btn-meta-ref").onclick = () => {
   if (!pendingDropMeta) return;
-  if (state.refs.length >= 4) { alert("Up to 4 reference images supported."); closeMetaModal(); return; }
+  if (state.refs.length >= 4) { toast("Up to 4 reference images supported.", "err"); closeMetaModal(); return; }
   state.refs.push({ filename: pendingDropMeta.filename, name: pendingDropMeta.name });
   renderRefs();
   setStatus(`Added ref: ${pendingDropMeta.name}`);
@@ -546,7 +592,7 @@ async function handleImageFile(file) {
       openMetaModal({ filename: res.filename, name: file.name, metadata: res.metadata, dataUrl: reader.result });
       return;
     }
-    if (state.refs.length >= 4) { alert("Up to 4 reference images supported."); return; }
+    if (state.refs.length >= 4) { toast("Up to 4 reference images supported.", "err"); return; }
     state.refs.push({ filename: res.filename, name: file.name });
     renderRefs();
     setStatus(`Added ref: ${file.name}`);
@@ -573,14 +619,86 @@ $("btn-clear-ref").onclick = () => { state.refs = []; renderRefs(); };
 function isLibraryViewActive() {
   return $("view-library")?.classList.contains("active");
 }
-function handleLibraryDrop(file) {
-  if (!file || !file.type.startsWith("image/")) return;
+function nextNumericNameFrom(items) {
+  const nums = new Set();
+  for (const it of (items || [])) {
+    const n = String(it.name || "").trim();
+    if (/^\d+$/.test(n)) nums.add(Number(n));
+  }
+  let k = 1;
+  while (nums.has(k)) k++;
+  return String(k);
+}
+
+async function getNextAssetName(cat) {
+  try {
+    const data = await api(`/api/library?cat=${encodeURIComponent(cat)}`);
+    return nextNumericNameFrom(data.items || []);
+  } catch {
+    return nextNumericNameFrom(libItemsCache.filter((x) => x.category === cat));
+  }
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function bulkAddToLibrary(files) {
+  const imgs = [...files].filter((f) => f && f.type && f.type.startsWith("image/"));
+  if (!imgs.length) return;
+  const targetCat = (libCat && libCat !== "all") ? libCat : "scenes";
+  let existingItems = [];
+  try {
+    const d = await api(`/api/library?cat=${encodeURIComponent(targetCat)}`);
+    existingItems = d.items || [];
+  } catch {}
+  const usedNums = new Set(existingItems.map((it) => String(it.name || "").trim()).filter((n) => /^\d+$/.test(n)).map(Number));
+  let counter = 1;
+  let saved = 0;
+  toast(`Adding ${imgs.length} image(s) to ${targetCat} & queuing descriptions...`, "info");
+  for (const file of imgs) {
+    while (usedNums.has(counter)) counter++;
+    const name = String(counter);
+    usedNums.add(counter);
+    try {
+      const dataUrl = await readFileAsDataURL(file);
+      const res = await api("/api/library/save", {
+        method: "POST",
+        body: JSON.stringify({ source: "upload", filename: file.name, data_url: dataUrl, name, category: targetCat, description: "" }),
+      });
+      if (res.ok && res.item?.id) {
+        saved++;
+        await api("/api/library/enqueue_describe", {
+          method: "POST",
+          body: JSON.stringify({ category: targetCat, id: res.item.id }),
+        });
+      }
+    } catch {}
+  }
+  compAllAssets = [];
+  loadLibrary();
+  toast(`Added ${saved} asset(s) to ${targetCat} — descriptions queued safely`, "ok");
+}
+
+function handleLibraryDrop(files) {
+  const imgs = [...files].filter((f) => f && f.type && f.type.startsWith("image/"));
+  if (!imgs.length) return;
+  if (imgs.length > 1) {
+    bulkAddToLibrary(imgs);
+    return;
+  }
+  const file = imgs[0];
   const reader = new FileReader();
   reader.onload = () => {
+    const targetCat = (typeof libCat === "string" && libCat !== "all") ? libCat : "characters";
     openLibModal({ source: "upload", filename: file.name, data_url: reader.result }, `Adding: ${file.name}`);
-    if (typeof libCat === "string" && libCat !== "all") {
-      $("lib-cat").value = libCat;
-    }
+    $("lib-cat").value = targetCat;
+    getNextAssetName(targetCat).then((nm) => { if (!$("lib-name").dataset.userEdited) $("lib-name").value = nm; });
   };
   reader.readAsDataURL(file);
 }
@@ -615,7 +733,7 @@ window.addEventListener("drop", (e) => {
   const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
   if (!files.length) return;
   if (isLibraryViewActive()) {
-    handleLibraryDrop(files[0]);
+    handleLibraryDrop(files);
   } else {
     files.forEach(handleImageFile);
   }
@@ -623,7 +741,7 @@ window.addEventListener("drop", (e) => {
 
 // --- Extract Prompt (Offline Florence-2-large) & Offline Enhance ---
 $("btn-extract").onclick = async () => {
-  if (!state.refs.length) { alert("Add or drop a reference image first."); return; }
+  if (!state.refs.length) { toast("Add or drop a reference image first.", "err"); return; }
   const btn = $("btn-extract");
   btn.disabled = true;
   btn.textContent = "⏳ Extracting...";
@@ -632,7 +750,7 @@ $("btn-extract").onclick = async () => {
   btn.disabled = false;
   btn.textContent = "🔍 Extract";
   if (res.ok) { $("prompt-input").value = res.prompt; setStatus(`Prompt extracted (${res.source})`); }
-  else { alert(res.error || "Prompt extraction failed"); setStatus("Extract failed"); }
+  else { toast(res.error || "Prompt extraction failed", "err"); setStatus("Extract failed"); }
 };
 
 $("btn-enhance").onclick = async () => {
@@ -743,7 +861,7 @@ $("btn-render-i2i").onclick = async () => {
   if (state.selectedDraft === null) return;
   const it = state.draftItems[state.selectedDraft];
   const staged = await api("/api/stage_output_as_ref", { method: "POST", body: JSON.stringify({ name: it.file }) });
-  if (!staged.ok) { alert(staged.error || "Could not stage draft image"); return; }
+  if (!staged.ok) { toast(staged.error || "Could not stage draft image", "err"); return; }
   await cleanOtherDrafts(it.file);
   $("draft-grid-wrap").classList.add("hidden");
   state.refs = [{ filename: staged.filename, name: it.file }];
@@ -768,7 +886,7 @@ function showPreview(filename) {
 }
 
 $("btn-compare").onclick = () => {
-  if (!state.refs.length || !state.lastFile) { alert("Need both a reference image and a generated image to compare."); return; }
+  if (!state.refs.length || !state.lastFile) { toast("Need both a reference image and a generated image to compare.", "err"); return; }
   state.compareActive = !state.compareActive;
   if (state.compareActive) {
     $("cmp-before").src = `/api/ref/${encodeURIComponent(state.refs[0].filename)}`;
@@ -800,7 +918,7 @@ $("btn-upscale").onclick = async () => {
   if (!state.lastFile) return;
   setStatus("Starting 2× upscale...");
   const res = await api("/api/upscale", { method: "POST", body: JSON.stringify({ name: state.lastFile, scale: 0.5 }) });
-  if (!res.ok) alert(res.message || "Upscale failed");
+  if (!res.ok) toast(res.message || "Upscale failed", "err");
 };
 
 $("btn-variation").onclick = () => {
@@ -829,7 +947,7 @@ const maskCtx = maskCanvas.getContext("2d");
 let maskBgImg = null;
 $("btn-mask-open").onclick = () => {
   const srcUrl = state.lastFile ? `/api/image/${encodeURIComponent(state.lastFile)}` : (state.refs[0] ? `/api/ref/${encodeURIComponent(state.refs[0].filename)}` : null);
-  if (!srcUrl) { alert("Generate or add an image first."); return; }
+  if (!srcUrl) { toast("Generate or add an image first.", "err"); return; }
   maskBgImg = new Image();
   maskBgImg.onload = () => {
     maskCanvas.width = maskBgImg.naturalWidth;
@@ -1049,7 +1167,7 @@ window.openGalLightbox = (name) => {
 window.restoreFromGallery = async (name) => {
   const res = await api("/api/metadata", { method: "POST", body: JSON.stringify({ name }) });
   if (res.ok) { applyMetadata(res.metadata, name); document.querySelector('.rail-btn[data-view="studio"]').click(); }
-  else alert("No embedded metadata found.");
+  else toast("No embedded metadata found.", "info");
 };
 window.deleteFromGallery = async (name) => {
   promptDelGal({ mode: "single", name }, `Permanently delete '${name}' from Gallery?`);
@@ -1085,17 +1203,18 @@ window.downloadModel = async (item) => {
   $("dl-bar").classList.remove("hidden");
 };
 window.deleteModel = async (category, filename, inPlace) => {
-  if (!confirm(inPlace ? `Stop using '${filename}'? The file itself stays on this computer.` : `Delete '${filename}'?`)) return;
+  const msg = inPlace ? `Stop using '${filename}'? The file itself stays on this computer.` : `Delete '${filename}'?`;
+  if (!(await askConfirm(inPlace ? "Remove Model Link?" : "Delete Model?", msg, inPlace ? "Remove" : "Delete"))) return;
   await api("/api/models/delete", { method: "POST", body: JSON.stringify({ category, filename }) });
   loadModels(); loadConfig();
 };
 $("btn-dl-pause").onclick = () => api("/api/models/pause", { method: "POST", body: "{}" });
 $("btn-custom-dl").onclick = async () => {
   const url = $("custom-url").value.trim();
-  if (!url.startsWith("http")) { alert("Enter a valid http/https URL."); return; }
+  if (!url.startsWith("http")) { toast("Enter a valid http/https URL.", "err"); return; }
   const category = $("custom-cat").value;
   const filename = $("custom-name").value.trim() || url.split("?")[0].split("/").pop();
-  if (!filename) { alert("Could not detect filename."); return; }
+  if (!filename) { toast("Could not detect filename.", "err"); return; }
   await api("/api/models/download", { method: "POST", body: JSON.stringify({ items: [{ id: filename, name: filename, filename, category, url }] }) });
   $("dl-bar").classList.remove("hidden");
   $("custom-url").value = "";
@@ -1103,8 +1222,8 @@ $("btn-custom-dl").onclick = async () => {
 $("btn-models-folder").onclick = () => api("/api/open_folder", { method: "POST", body: JSON.stringify({ which: "models" }) });
 $("btn-check-updates").onclick = async () => {
   const res = await api("/api/updates");
-  if (res.ok) alert(`Releases found:\n${res.releases.join(", ")}\n\nLatest: ${res.latest}\nCurrent catalog: ${res.current}`);
-  else alert(`Update check failed: ${res.error}`);
+  if (res.ok) toast(`Latest: ${res.latest} (current: ${res.current})`, "info");
+  else toast(`Update check failed: ${res.error}`, "err");
 };
 
 // --- Logs & Settings ---
@@ -1118,7 +1237,17 @@ $("btn-logs-folder").onclick = () => api("/api/open_folder", { method: "POST", b
 
 async function loadDiagnostics() {
   const d = await api("/api/diagnostics");
-  const lines = [`Root: ${d.root}`, `Engine for this system (${d.system}): ${d.engine_ok ? "ready ✓" : "not installed yet"}`, `Engines on this drive: ${(d.engines || []).join(", ") || "none"}`, `Drive format: ${d.filesystem || "unknown"}`, ""];
+  const lines = [
+    `Root: ${d.root}`,
+    `GPU: ${d.gpu_name || "Unknown"} (${d.gpu_vendor || "none"}${d.gpu_driver ? ` • ${d.gpu_driver}` : ""})`,
+    `Engine for this system (${d.system}): ${d.engine_ok ? "ready ✓" : "not installed yet"}`,
+    `Engines on this drive: ${(d.engines || []).join(", ") || "none"}`,
+    `Drive format: ${d.filesystem || "unknown"}`,
+  ];
+  if (d.hsa_override) lines.push(`HSA_OVERRIDE_GFX_VERSION: ${d.hsa_override} (auto)`);
+  if (d.hip_visible_devices) lines.push(`HIP_VISIBLE_DEVICES: ${d.hip_visible_devices} (discrete GPU pinned)`);
+  if (d.group_warning) lines.push(`⚠ ${d.group_warning}`);
+  lines.push("");
   Object.entries(d.sizes_gb || {}).forEach(([k, v]) => lines.push(`${k.padEnd(10)} : ${v.toFixed(2)} GB`));
   if (d.library_mb) {
     lines.push("", "--- Library Breakdown ---");
@@ -1144,7 +1273,7 @@ $("btn-mirror-usb").onclick = async () => {
 $("btn-backup-zip").onclick = async () => {
   setStatus("Exporting portable backup .zip...");
   const res = await api("/api/backup/export", { method: "POST", body: "{}" });
-  if (res.ok) { setStatus(`Backup saved (${res.size_mb} MB)`); alert(`Backup created:\n${res.path}\n(${res.size_mb} MB)`); }
+  if (res.ok) { setStatus(`Backup saved (${res.size_mb} MB)`); toast(`Backup created (${res.size_mb} MB)`, "ok"); }
 };
 $("btn-save-settings").onclick = async () => {
   const startEmpty = $("set-start-empty").checked;
@@ -1236,7 +1365,7 @@ $("btn-nuke-confirm").onclick = async () => {
     setStatus(includeLib ? `Nuked ${res.removed} creation(s) & ${res.library_removed || 0} library asset(s)` : `Nuked ${res.removed} creation(s)`);
     loadGallery();
   } else {
-    alert(res.error || "Failed to delete creations");
+    toast(res.error || "Failed to delete creations", "err");
   }
 };
 
@@ -1297,7 +1426,7 @@ async function pollStatus() {
     else if (copyShown) {
       copyShown = false;
       setStatus(s.copy.text);
-      if (s.copy.error) alert(s.copy.error);
+      if (s.copy.error) toast(s.copy.error, "err");
       loadModels(); loadConfig();
     }
 
@@ -1320,7 +1449,8 @@ async function pollStatus() {
 
 // --- Compose Tab (4-Slot Strict-Role Library Combiner) ---
 const compSlots = [null, null, null, null];
-let compFidelity = "balanced";
+let compFidelity = "strict";
+let compBlueprintMode = true;
 let compActiveSlot = 0;
 let compPickerCat = "all";
 let compAllAssets = [];
@@ -1391,7 +1521,7 @@ function renderComposeSlots() {
   $("comp-ratio-badge").textContent = sceneSlot?.aspect_ratio
     ? `Ratio: ${sceneSlot.aspect_ratio} (from Scene)`
     : `Ratio: ${state.ratio}`;
-  const built = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra")?.value || "");
+  const built = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra")?.value || "", compBlueprintMode);
   $("comp-prompt").value = built;
 }
 
@@ -1448,7 +1578,7 @@ window.setCompSlotRef = (idx, refFn) => {
 window.toggleCompUseDesc = (idx, checked) => {
   if (!compSlots[idx]) return;
   compSlots[idx]._useDesc = Boolean(checked);
-  $("comp-prompt").value = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra")?.value || "");
+  $("comp-prompt").value = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra")?.value || "", compBlueprintMode);
 };
 
 window.assignCompSlot = (category, id) => {
@@ -1480,7 +1610,11 @@ $("comp-fidelity-group").addEventListener("click", (e) => {
   renderComposeSlots();
 });
 $("comp-extra").addEventListener("input", () => {
-  $("comp-prompt").value = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra").value);
+  $("comp-prompt").value = buildStrictRolePrompt(compSlots, compFidelity, $("comp-extra").value, compBlueprintMode);
+});
+$("comp-blueprint-mode")?.addEventListener("change", (e) => {
+  compBlueprintMode = Boolean(e.target.checked);
+  renderComposeSlots();
 });
 $("btn-comp-clear").onclick = () => {
   for (let i = 0; i < 4; i++) compSlots[i] = null;
@@ -1489,22 +1623,29 @@ $("btn-comp-clear").onclick = () => {
 };
 
 async function stageComposeToStudio(autoGenerate) {
-  const chosen = orderRefsForQwen(compSlots);
-  if (!chosen.length) { alert("Pick at least one Library asset first."); return; }
-  const promptText = ($("comp-prompt").value || "").trim() || buildStrictRolePrompt(chosen, compFidelity, $("comp-extra").value);
+  const filled = compSlots.filter(Boolean);
+  if (!filled.length) { toast("Pick at least one Library asset first.", "err"); return; }
+  const sceneSlot = filled.find((it) => it.category === "scenes");
+  if (compBlueprintMode && sceneSlot && !(sceneSlot.description || "").trim()) {
+    toast("Tip: this Scene has no blueprint yet — open Library → Edit → Describe for best results.", "info");
+  }
+  const chosen = compBlueprintMode && sceneSlot
+    ? filled.filter((it) => it.category !== "scenes")
+    : orderRefsForQwen(compSlots);
+  const promptText = ($("comp-prompt").value || "").trim() || buildStrictRolePrompt(filled, compFidelity, $("comp-extra").value, compBlueprintMode);
   state.refs = [];
+  if (sceneSlot && sceneSlot.aspect_ratio && RATIO_MAP[sceneSlot.aspect_ratio]) {
+    state.ratio = sceneSlot.aspect_ratio;
+    $("ratio-group").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.textContent.trim() === sceneSlot.aspect_ratio));
+    const [w, h] = calcDims(state.ratio, state.resTier);
+    applyResolution(w, h);
+  }
   for (const it of chosen) {
     const usePayload = { category: it.category, id: it.id };
     if (it._selectedRef) usePayload.ref = it._selectedRef;
     const res = await api("/api/library/use", { method: "POST", body: JSON.stringify(usePayload) });
     if (res.ok && res.refs?.[0]) {
       state.refs.push({ ...res.refs[0], label: res.name, role: res.category, description: res.description || "" });
-    }
-    if (it.category === "scenes" && it.aspect_ratio && RATIO_MAP[it.aspect_ratio]) {
-      state.ratio = it.aspect_ratio;
-      $("ratio-group").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.textContent.trim() === it.aspect_ratio));
-      const [w, h] = calcDims(state.ratio, state.resTier);
-      applyResolution(w, h);
     }
   }
   state.sceneFidelity = compFidelity;
@@ -1529,8 +1670,16 @@ $("btn-comp-generate").onclick = () => stageComposeToStudio(true);
 // --- Asset Library (Characters / Clothing / Items / Environments) ---
 let libCat = "all";
 let libTagFilter = "";
+let libSelected = new Set(); // Set of "category::id"
 let libPendingSource = null; // {source: "output"|"refs"|"upload"|"edit", ...}
 let libItemsCache = [];
+
+function updateLibBatchBar() {
+  const bar = $("lib-batch-bar");
+  if (!bar) return;
+  $("lib-sel-count").textContent = `${libSelected.size} selected`;
+  bar.classList.toggle("hidden", libSelected.size === 0);
+}
 
 let sheetPollTimer = null;
 let openSheetAsset = null; // { category, id }
@@ -1543,7 +1692,7 @@ const SHEET_ANGLES = [
 ];
 
 function ensureSheetPolling(items) {
-  const anyActive = (items || []).some((it) => it.sheet_job && it.sheet_job.active);
+  const anyActive = (items || []).some((it) => (it.sheet_job && it.sheet_job.active) || it.desc_state === "queued" || it.desc_state === "running");
   if (anyActive && !sheetPollTimer) {
     sheetPollTimer = setInterval(() => {
       loadLibrary();
@@ -1583,11 +1732,23 @@ async function loadLibrary() {
     grid.innerHTML = `<div class="muted">No saved assets in this category yet. Generate an image and click <strong>＋ Library</strong>, or click <strong>＋ Upload Image</strong>.</div>`;
     return;
   }
+  const validKeys = new Set(libItemsCache.map((it) => `${it.category}::${it.id}`));
+  for (const k of [...libSelected]) {
+    if (!validKeys.has(k)) libSelected.delete(k);
+  }
+  updateLibBatchBar();
   grid.innerHTML = libItemsCache.map((it) => {
+    const selKey = `${it.category}::${it.id}`;
+    const isSel = libSelected.has(selKey);
     const thumb = it.refs?.[0] ? `/api/library_img/${it.category}/${encodeURIComponent(it.id)}/${encodeURIComponent(it.refs[0])}` : "";
     const job = it.sheet_job;
     const isGeneratingSheet = Boolean(job && job.active);
     const hasSheet = it.sheet && Object.keys(it.sheet).length > 0;
+    const descProgHtml = it.desc_state === "running"
+      ? `<div class="sheet-prog-wrap"><div class="sheet-prog-text">⏳ Describing...</div></div>`
+      : (it.desc_state === "queued"
+        ? `<div class="sheet-prog-wrap"><div class="sheet-prog-text" style="color:#fde68a;">🕒 Description queued</div></div>`
+        : "");
     const sheetProgHtml = isGeneratingSheet
       ? `<div class="sheet-prog-wrap">
            <div class="prog-track"><div class="prog-fill" style="width:${Math.round(((job.done || 0) / Math.max(1, job.total || 5)) * 100)}%"></div></div>
@@ -1613,8 +1774,10 @@ async function loadLibrary() {
         `</div>`
       : "";
     return `
-      <div class="gal-card">
+      <div class="gal-card ${isSel ? "selected" : ""}" data-sel="${esc(selKey)}">
+        <input type="checkbox" class="gal-check lib-check" data-sel="${esc(selKey)}" ${isSel ? "checked" : ""} title="Select asset" />
         ${thumb ? `<img src="${thumb}" alt="${esc(it.name)}" />` : ""}
+        ${descProgHtml}
         ${sheetProgHtml}
         <div class="gal-meta">
           <div style="font-size:12px;font-weight:700;">${icons[it.category] || "◆"} ${esc(it.name)}</div>
@@ -1632,6 +1795,16 @@ async function loadLibrary() {
       </div>
     `;
   }).join("");
+  grid.querySelectorAll(".lib-check").forEach((chk) => {
+    chk.addEventListener("click", (e) => e.stopPropagation());
+    chk.addEventListener("change", () => {
+      const key = chk.dataset.sel;
+      if (chk.checked) libSelected.add(key);
+      else libSelected.delete(key);
+      chk.closest(".gal-card")?.classList.toggle("selected", chk.checked);
+      updateLibBatchBar();
+    });
+  });
   if (openSheetAsset) {
     const cur = libItemsCache.find((x) => x.category === openSheetAsset.category && x.id === openSheetAsset.id);
     if (cur) renderSheetModal(cur);
@@ -1728,7 +1901,14 @@ function updateLibCleanHint() {
   $("lib-clean-hint")?.classList.toggle("hidden", !(isChar && messy));
 }
 $("lib-desc")?.addEventListener("input", updateLibCleanHint);
-$("lib-cat")?.addEventListener("change", () => { updateLibCleanVisibility(); updateLibCleanHint(); });
+$("lib-name")?.addEventListener("input", () => { $("lib-name").dataset.userEdited = "1"; });
+$("lib-cat")?.addEventListener("change", () => {
+  updateLibCleanVisibility();
+  updateLibCleanHint();
+  if (libPendingSource && libPendingSource.source !== "edit" && !$("lib-name").dataset.userEdited) {
+    getNextAssetName($("lib-cat").value).then((nm) => { if (!$("lib-name").dataset.userEdited) $("lib-name").value = nm; });
+  }
+});
 
 window.editLibAsset = (category, id) => {
   const it = libItemsCache.find((x) => x.category === category && x.id === id);
@@ -1870,6 +2050,33 @@ $("btn-del-lib-confirm").onclick = async () => {
   loadLibrary();
 };
 
+$("btn-lib-sel-all")?.addEventListener("click", () => {
+  libItemsCache.forEach((it) => libSelected.add(`${it.category}::${it.id}`));
+  $("library-grid").querySelectorAll(".gal-card").forEach((c) => c.classList.add("selected"));
+  $("library-grid").querySelectorAll(".lib-check").forEach((chk) => { chk.checked = true; });
+  updateLibBatchBar();
+});
+$("btn-lib-sel-clear")?.addEventListener("click", () => {
+  libSelected.clear();
+  $("library-grid").querySelectorAll(".gal-card").forEach((c) => c.classList.remove("selected"));
+  $("library-grid").querySelectorAll(".lib-check").forEach((chk) => { chk.checked = false; });
+  updateLibBatchBar();
+});
+$("btn-lib-del-sel")?.addEventListener("click", async () => {
+  const items = [...libSelected].map((k) => {
+    const [category, id] = k.split("::");
+    return { category, id };
+  });
+  if (!items.length) return;
+  if (state.confirmDeleteLibrary && !(await askConfirm("Delete Selected Assets?", `Permanently delete ${items.length} selected asset(s) from Library?`, "Delete All"))) return;
+  const res = await api("/api/library/batch_delete", { method: "POST", body: JSON.stringify({ items }) });
+  libSelected.clear();
+  compAllAssets = [];
+  updateLibBatchBar();
+  if (res.ok) toast(`Deleted ${res.removed} asset(s)`, "ok");
+  loadLibrary();
+});
+
 $("lib-search")?.addEventListener("input", loadLibrary);
 
 $("lib-cat-group").addEventListener("click", (e) => {
@@ -1885,6 +2092,7 @@ function openLibModal(sourceObj, subtitle) {
   libPendingSource = sourceObj;
   $("lib-modal-sub").textContent = subtitle || "Reusable across scenes";
   $("lib-name").value = "";
+  delete $("lib-name").dataset.userEdited;
   $("lib-desc").value = "";
   $("lib-tags").value = "";
   $("lib-clean-on-save").checked = false;
@@ -1893,6 +2101,11 @@ function openLibModal(sourceObj, subtitle) {
   updateLibCleanHint();
   $("btn-lib-confirm").textContent = "Save Asset";
   $("lib-modal").classList.remove("hidden");
+  if (!sourceObj || sourceObj.source !== "edit") {
+    getNextAssetName($("lib-cat").value).then((nm) => {
+      if (!$("lib-name").dataset.userEdited) $("lib-name").value = nm;
+    });
+  }
 }
 $("btn-save-asset").onclick = () => {
   if (!state.lastFile) { alert("Generate an image first."); return; }
@@ -1938,12 +2151,17 @@ $("lib-import-input").onchange = (e) => {
 };
 $("btn-lib-upload").onclick = () => $("lib-file-input").click();
 $("lib-file-input").onchange = (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
+  const files = [...(e.target.files || [])];
+  e.target.value = "";
+  if (!files.length) return;
+  if (files.length > 1) {
+    bulkAddToLibrary(files);
+    return;
+  }
+  const file = files[0];
   const reader = new FileReader();
   reader.onload = () => openLibModal({ source: "upload", filename: file.name, data_url: reader.result }, `Uploading: ${file.name}`);
   reader.readAsDataURL(file);
-  e.target.value = "";
 };
 $("btn-lib-describe").onclick = async () => {
   if (!libPendingSource) return;
@@ -1966,6 +2184,7 @@ $("btn-lib-confirm").onclick = async () => {
   if (!name) { alert("Enter a name for the asset."); return; }
   const isEdit = libPendingSource.source === "edit";
   const cat = $("lib-cat").value;
+  const descText = $("lib-desc").value.trim();
   const cleanAfter = !isEdit && cat === "characters" && $("lib-clean-on-save").checked;
   const endpoint = isEdit ? "/api/library/update" : "/api/library/save";
   const res = await api(endpoint, {
@@ -1974,7 +2193,7 @@ $("btn-lib-confirm").onclick = async () => {
       ...libPendingSource,
       name,
       category: cat,
-      description: $("lib-desc").value.trim(),
+      description: descText,
       tags: $("lib-tags").value.trim(),
     }),
   });
@@ -1982,6 +2201,16 @@ $("btn-lib-confirm").onclick = async () => {
   $("lib-modal").classList.add("hidden");
   compAllAssets = [];
   toast(`Saved '${name}' (${cat})`, "ok");
+  // Queue Scene Blueprint safely in the background (waits if ComfyUI is generating!).
+  if (!isEdit && cat === "scenes" && !descText && res.item?.id) {
+    const qRes = await api("/api/library/enqueue_describe", {
+      method: "POST",
+      body: JSON.stringify({ category: "scenes", id: res.item.id, mode: "scene_blueprint" }),
+    });
+    if (qRes.waiting_for_gen) {
+      toast("Description queued (waiting for ComfyUI to finish first)", "info");
+    }
+  }
   loadLibrary();
   if (cleanAfter && res.item?.id) {
     cleanCharacter("characters", res.item.id);
@@ -2096,7 +2325,7 @@ $("btn-setup-go").onclick = async () => {
   if (!ids.length && !engines.length && setupPlan.engine_ready) { $("setup-modal").classList.add("hidden"); return; }
   const res = await api("/api/setup/run", { method: "POST", body: JSON.stringify({ ids, engines }) });
   engineSelected.clear();
-  if (!res.ok) alert(res.message);
+  if (!res.ok) toast(res.message, "err");
   $("setup-modal").classList.add("hidden");
   if (res.nothing_to_do) { setStatus(res.message); return; }
   document.querySelector('.rail-btn[data-view="models"]').click();

@@ -30,7 +30,17 @@ import engine_setup
 import model_scan
 import platform_support as plat
 from core_helpers import MiniWebSocketClient, folder_size_bytes
-from hardware import check_environment, get_gpu_usage, get_ram_usage, gpu_problem, gpu_vendor, recommended_engine_key
+from hardware import (
+    amd_discrete_index,
+    amd_hsa_override,
+    check_environment,
+    get_gpu_usage,
+    get_ram_usage,
+    gpu_problem,
+    gpu_vendor,
+    linux_gpu_group_warning,
+    recommended_engine_key,
+)
 
 ROOT_DIR = plat.find_root(APP_DIR)
 WEB_DIR = APP_DIR / "web"
@@ -308,6 +318,8 @@ class StudioState:
     def __init__(self):
         ensure_dirs()
         self.cfg = load_json(CONFIG_FILE, {})
+        if not self.cfg.get("captioner_engine"):
+            self.cfg["captioner_engine"] = "florence" if gpu_vendor() in ("amd", "intel", "apple") else "joycaption"
         self.machine = plat.load_machine_settings(ROOT_DIR)
         old_out = self.cfg.pop("output_dir", "")
         if old_out:
@@ -335,6 +347,10 @@ class StudioState:
             "text": "",
         }
         self.sheet_jobs = {}
+        self.desc_queue = []
+        self.desc_lock = threading.Lock()
+        self.desc_current = ""
+        self.desc_thread = None
         self.cap_proc = None
         self.cap_engine = None
         self.cap_lock = threading.Lock()
@@ -521,7 +537,9 @@ class StudioState:
             if vendor in ("amd", "intel"):
                 cmd.append("--use-pytorch-cross-attention")
             gpu_info = get_gpu_usage()
-            if gpu_info and 0 < gpu_info[1] <= 8192:
+            if vendor == "apple" and gpu_info and 0 < gpu_info[1] <= 16384:
+                cmd.append("--lowvram")
+            elif gpu_info and 0 < gpu_info[1] <= 8192:
                 cmd.append("--lowvram")
             cmd.extend(EXTRA_COMFY_ARGS)
             with open(BACKEND_LOG, "w", encoding="utf-8", errors="replace") as log_file:
@@ -699,6 +717,77 @@ class StudioState:
             return False, str(exc)
         finally:
             self.extract = {"active": False, "text": ""}
+
+    def enqueue_describe(self, category: str, aid: str, mode: str = "") -> bool:
+        """Queues JoyCaption description safely so it NEVER collides with ComfyUI VRAM."""
+        key = f"{category}/{aid}"
+        cat_to_mode = {
+            "characters": "character",
+            "scenes": "scene_blueprint",
+            "clothing": "clothing",
+            "items": "item",
+            "environments": "environment",
+        }
+        use_mode = mode if mode in ("general", "character", "scene", "scene_blueprint", "clothing", "item", "environment") else cat_to_mode.get(category, "general")
+        with self.desc_lock:
+            if self.desc_current == key or any(f"{q['category']}/{q['id']}" == key for q in self.desc_queue):
+                return False
+            self.desc_queue.append({"category": category, "id": aid, "mode": use_mode})
+            if self.desc_thread is None or not self.desc_thread.is_alive():
+                self.desc_thread = threading.Thread(target=self._describe_worker, daemon=True)
+                self.desc_thread.start()
+        return True
+
+    def _describe_worker(self):
+        while True:
+            with self.desc_lock:
+                if not self.desc_queue:
+                    self.desc_current = ""
+                    return
+                if self.gen["active"]:
+                    # Wait politely until ComfyUI finishes to avoid VRAM collisions!
+                    wait_only = True
+                else:
+                    job = self.desc_queue.pop(0)
+                    self.desc_current = f"{job['category']}/{job['id']}"
+                    wait_only = False
+            if wait_only:
+                time.sleep(1.5)
+                continue
+            try:
+                cat, aid, mode = job["category"], job["id"], job["mode"]
+                adir = inside(LIBRARY_DIR, cat, aid)
+                meta_p = adir / "meta.json" if adir else None
+                if not adir or not meta_p.exists():
+                    continue
+                meta = load_json(meta_p, {})
+                refs = meta.get("refs") or []
+                if not refs:
+                    continue
+                target_fp = inside(adir, refs[0])
+                if not target_fp or not target_fp.is_file():
+                    continue
+                engine = self.cfg.get("captioner_engine", "joycaption")
+                keep_warm = bool(self.cfg.get("keep_captioner_warm", False))
+                ok, out = self.extract_with_warm(target_fp, engine, keep_warm, mode=mode)
+                if ok and out:
+                    cur = load_json(meta_p, meta)
+                    cur["description"] = out
+                    save_json(meta_p, cur)
+            except Exception:
+                pass
+            finally:
+                with self.desc_lock:
+                    self.desc_current = ""
+
+    def desc_state_for(self, category: str, aid: str) -> str:
+        key = f"{category}/{aid}"
+        with self.desc_lock:
+            if self.desc_current == key:
+                return "running"
+            if any(f"{q['category']}/{q['id']}" == key for q in self.desc_queue):
+                return "queued"
+        return ""
 
     def maybe_strip_metadata(self, data: bytes) -> bytes:
         if not self.cfg.get("strip_metadata", False):
@@ -1362,6 +1451,7 @@ class Handler(BaseHTTPRequestHandler):
                         m["id"] = sub.name
                         m["tags"] = item_tags
                         m["sheet_job"] = STATE.sheet_jobs.get(sub.name)
+                        m["desc_state"] = STATE.desc_state_for(c, sub.name)
                         items.append(m)
             return self._send_json({"items": items, "counts": counts, "all_tags": sorted(tag_set), "library_dir": str(LIBRARY_DIR)})
         if p.startswith("/api/library_img/"):
@@ -1457,11 +1547,19 @@ class Handler(BaseHTTPRequestHandler):
             sizes = {k: round(folder_size_bytes(ROOT_DIR / k) / (1024**3), 2) for k in ("engine", "models", "output", "cache", "logs")}
             lib_mb = {c: round(folder_size_bytes(LIBRARY_DIR / c) / (1024**2), 2) for c in LIBRARY_CATS}
             engines = [d.name for d in sorted(ENGINE_DIR.iterdir()) if (d / "python").is_dir() and "-" in d.name]
+            gpu_info = get_gpu_usage()
+            vendor = gpu_vendor()
             return self._send_json({
                 "root": str(ROOT_DIR),
                 "sizes_gb": sizes,
                 "library_mb": lib_mb,
                 "system": recommended_engine_key(),
+                "gpu_vendor": vendor,
+                "gpu_name": gpu_info[4] if gpu_info else "None",
+                "gpu_driver": gpu_info[5] if gpu_info else "",
+                "hsa_override": amd_hsa_override() if vendor == "amd" else "",
+                "hip_visible_devices": amd_discrete_index() if vendor == "amd" else "",
+                "group_warning": linux_gpu_group_warning() if vendor == "amd" else "",
                 "engine_ok": STATE.engine_ready(),
                 "engines": engines,
                 "filesystem": plat.filesystem_type(ROOT_DIR),
@@ -1587,6 +1685,8 @@ class Handler(BaseHTTPRequestHandler):
             save_json(FAVORITES_FILE, favs)
             return self._send_json({"ok": True, "count": len(names)})
         if p == "/api/extract_prompt":
+            if STATE.gen["active"]:
+                return self._send_json({"ok": False, "error": "ComfyUI is currently generating. Wait for it to finish before extracting a prompt to avoid a VRAM crash."}, 409)
             fp = inside(INPUT_DIR, body.get("ref_file"))
             if not fp or not fp.is_file():
                 return self._send_json({"ok": False, "error": "Reference image not found"}, 400)
@@ -1715,6 +1815,8 @@ class Handler(BaseHTTPRequestHandler):
             save_json(target_dir / "meta.json", meta)
             return self._send_json({"ok": True, "item": meta})
         if p == "/api/library/describe":
+            if STATE.gen["active"]:
+                return self._send_json({"ok": False, "error": "ComfyUI is currently generating. Wait for it to finish — or save the asset to queue its description safely."}, 409)
             src_type = body.get("source", "output")
             tmp_fp = None
             target_fp = None
@@ -1749,13 +1851,14 @@ class Handler(BaseHTTPRequestHandler):
             keep_warm = bool(STATE.cfg.get("keep_captioner_warm", False))
             cat_to_mode = {
                 "characters": "character",
-                "scenes": "scene",
+                "scenes": "scene_blueprint",
                 "clothing": "clothing",
                 "items": "item",
                 "environments": "environment",
             }
             req_cat = (body.get("category") or "").lower()
-            desc_mode = body.get("mode") if body.get("mode") in ("general", "character", "scene", "clothing", "item", "environment") else cat_to_mode.get(req_cat, "general")
+            valid_modes = ("general", "character", "scene", "scene_blueprint", "clothing", "item", "environment")
+            desc_mode = body.get("mode") if body.get("mode") in valid_modes else cat_to_mode.get(req_cat, "general")
             try:
                 ok, out = STATE.extract_with_warm(target_fp, engine, keep_warm, mode=desc_mode)
                 return self._send_json({"ok": ok, "description": out if ok else "", "error": "" if ok else out, "mode": desc_mode})
@@ -1998,6 +2101,24 @@ class Handler(BaseHTTPRequestHandler):
 
             threading.Thread(target=clean_worker, daemon=True).start()
             return self._send_json({"ok": True, "message": f"Cleaning portrait for {meta.get('name', aid)}..."})
+        if p == "/api/library/enqueue_describe":
+            cat = (body.get("category") or "").lower()
+            aid = plain_name(body.get("id"))
+            if cat not in LIBRARY_CATS or not aid:
+                return self._send_json({"ok": False, "error": "Invalid asset"}, 400)
+            queued = STATE.enqueue_describe(cat, aid, body.get("mode", ""))
+            return self._send_json({"ok": True, "queued": queued, "waiting_for_gen": bool(STATE.gen["active"])})
+        if p == "/api/library/batch_delete":
+            items = body.get("items") or []
+            removed = 0
+            for it in items:
+                cat = str((it or {}).get("category") or "").lower()
+                aid = plain_name((it or {}).get("id"))
+                target = inside(LIBRARY_DIR, cat, aid) if cat in LIBRARY_CATS and aid else None
+                if target and target.is_dir():
+                    shutil.rmtree(target, ignore_errors=True)
+                    removed += 1
+            return self._send_json({"ok": True, "removed": removed})
         if p == "/api/library/delete":
             cat = (body.get("category") or "").lower()
             aid = plain_name(body.get("id"))
